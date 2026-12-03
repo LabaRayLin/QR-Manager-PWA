@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "27a9e2d8-1af1-4605-b482-c5fd6d6c1f9a",
+  "revision": "1c45174b-7a40-4707-9dae-f44d97a78c8f",
   "items": [
     {
       "id": "001",
@@ -30,6 +30,12 @@
       "id": "005",
       "name": "Vita 的親子日常",
       "url": "https://line.me/S/sticker/37901763",
+      "enabled": true
+    },
+    {
+      "id": "006",
+      "name": "鉅園營造老闆日常",
+      "url": "",
       "enabled": true
     }
   ]
