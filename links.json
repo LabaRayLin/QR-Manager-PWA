@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "da2eb8f6-38b1-466b-967a-e3aa81dcad05",
+  "revision": "01f4ebdc-037b-4d55-9876-23fa550e9f6c",
   "items": [
     {
       "id": "001",
@@ -36,6 +36,12 @@
       "id": "006",
       "name": "鉅園營造老闆日常",
       "url": "https://line.me/S/sticker/38469918",
+      "enabled": true
+    },
+    {
+      "id": "007",
+      "name": "阿閎的生活日常2.0",
+      "url": "https://line.me/S/sticker/38511098",
       "enabled": true
     }
   ]
