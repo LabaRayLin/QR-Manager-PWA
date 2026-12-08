@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "01f4ebdc-037b-4d55-9876-23fa550e9f6c",
+  "revision": "6f1b13a8-d80b-478b-9f31-f9ea1644a891",
   "items": [
     {
       "id": "001",
@@ -42,6 +42,12 @@
       "id": "007",
       "name": "阿閎的生活日常2.0",
       "url": "https://line.me/S/sticker/38511098",
+      "enabled": true
+    },
+    {
+      "id": "008",
+      "name": "好心情 2",
+      "url": "",
       "enabled": true
     }
   ]
