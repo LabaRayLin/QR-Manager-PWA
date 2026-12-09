@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "8b6bb551-547d-4061-8740-97e4ced91cb9",
+  "revision": "12dfadf9-f2ec-4816-9125-3d17f7fd7dba",
   "items": [
     {
       "id": "001",
@@ -66,6 +66,12 @@
       "id": "011",
       "name": "王小妞的日常3",
       "url": "https://line.me/S/sticker/38592346",
+      "enabled": true
+    },
+    {
+      "id": "012",
+      "name": "波莉莉",
+      "url": "https://line.me/S/sticker/38593323",
       "enabled": true
     }
   ]
