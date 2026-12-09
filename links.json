@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "6f1b13a8-d80b-478b-9f31-f9ea1644a891",
+  "revision": "47239f6e-2e5e-432d-ae9f-af4cfa8aaf40",
   "items": [
     {
       "id": "001",
@@ -47,7 +47,7 @@
     {
       "id": "008",
       "name": "好心情 2",
-      "url": "",
+      "url": "https://line.me/S/sticker/38580420",
       "enabled": true
     }
   ]
