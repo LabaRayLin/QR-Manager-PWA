@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "47239f6e-2e5e-432d-ae9f-af4cfa8aaf40",
+  "revision": "8b6bb551-547d-4061-8740-97e4ced91cb9",
   "items": [
     {
       "id": "001",
@@ -48,6 +48,24 @@
       "id": "008",
       "name": "好心情 2",
       "url": "https://line.me/S/sticker/38580420",
+      "enabled": true
+    },
+    {
+      "id": "009",
+      "name": "王小妞的日常1",
+      "url": "https://line.me/S/sticker/38592337",
+      "enabled": true
+    },
+    {
+      "id": "010",
+      "name": "王小妞的日常2",
+      "url": "https://line.me/S/sticker/38592343",
+      "enabled": true
+    },
+    {
+      "id": "011",
+      "name": "王小妞的日常3",
+      "url": "https://line.me/S/sticker/38592346",
       "enabled": true
     }
   ]
