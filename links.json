@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "778f8b9a-758f-4460-9b33-013877a549e8",
+  "revision": "376b4471-43e4-41c4-853d-29dc0b03b3e4",
   "items": [
     {
       "id": "001",
@@ -90,6 +90,30 @@
       "id": "015",
       "name": "莉莉 5a",
       "url": "https://line.me/S/sticker/38646133",
+      "enabled": true
+    },
+    {
+      "id": "016",
+      "name": "三兄弟的日常 3",
+      "url": "https://line.me/S/sticker/38639442",
+      "enabled": true
+    },
+    {
+      "id": "017",
+      "name": "我是王樂透",
+      "url": "https://line.me/S/sticker/38639951",
+      "enabled": true
+    },
+    {
+      "id": "018",
+      "name": "我是弟弟王麒麟",
+      "url": "",
+      "enabled": true
+    },
+    {
+      "id": "019",
+      "name": "我是王胖虎",
+      "url": "",
       "enabled": true
     }
   ]
