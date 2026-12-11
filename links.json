@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "376b4471-43e4-41c4-853d-29dc0b03b3e4",
+  "revision": "65cdb9b6-c4c2-4f0b-92bf-ce9b9c214270",
   "items": [
     {
       "id": "001",
@@ -107,13 +107,13 @@
     {
       "id": "018",
       "name": "我是弟弟王麒麟",
-      "url": "",
+      "url": "https://line.me/S/sticker/38639959",
       "enabled": true
     },
     {
       "id": "019",
       "name": "我是王胖虎",
-      "url": "",
+      "url": "https://line.me/S/sticker/38639956",
       "enabled": true
     }
   ]
