@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "5a644fd7-3a01-44f8-a2f7-856ec682ade2",
+  "revision": "778f8b9a-758f-4460-9b33-013877a549e8",
   "items": [
     {
       "id": "001",
@@ -78,6 +78,18 @@
       "id": "013",
       "name": "王小妞的日常4",
       "url": "https://line.me/S/sticker/38610458",
+      "enabled": true
+    },
+    {
+      "id": "014",
+      "name": "莉莉 5",
+      "url": "https://line.me/S/sticker/38646154",
+      "enabled": true
+    },
+    {
+      "id": "015",
+      "name": "莉莉 5a",
+      "url": "https://line.me/S/sticker/38646133",
       "enabled": true
     }
   ]
