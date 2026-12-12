@@ -32,6 +32,10 @@ dialog.innerHTML = `
           <h3>1. 感謝回函 QR 貼紙</h3>
           <span id="stickerQrCount" class="sticker-badge">已勾選 0 組</span>
         </div>
+        <div class="sticker-span-options sticker-pack-options" role="radiogroup" aria-label="QR 貼紙排法">
+          <label class="sticker-radio"><input type="radio" name="stickerQrPackMode" value="one-per-slot" checked><span>每張貼圖一格（預設）</span></label>
+          <label class="sticker-radio"><input type="radio" name="stickerQrPackMode" value="all-in-one"><span>勾選的貼圖全塞同一格（選多格時取格號最小那格）</span></label>
+        </div>
         <label>搜尋貼圖<input id="stickerQrSearch" placeholder="編號或名稱"></label>
         <div id="stickerQrChoices"></div>
       </section>
@@ -67,12 +71,14 @@ dialog.innerHTML = `
             <button id="stickerSelectAll" type="button" class="secondary">全選</button>
             <button id="stickerClearSlots" type="button" class="secondary">清除</button>
           </div>
-          <span class="hint">QR 貼紙依勾選順序填入已選格子（格號小到大）</span>
+          <span id="stickerGridHint" class="hint">QR 貼紙依勾選順序填入已選格子（格號小到大）</span>
         </div>
         <div id="stickerGrid" role="group" aria-label="12 格貼紙位置"></div>
         <div class="sticker-options-row">
           <label class="sticker-check-inline"><input id="stickerCutGuides" type="checkbox"><span>印裁切輔助線（細淺灰線）</span></label>
         </div>
+        <p id="stickerPackNote" class="sticker-pack-note" hidden></p>
+        <p id="stickerWarning" class="sticker-warning" role="status" aria-live="polite" hidden></p>
         <p id="stickerStatus" role="status" aria-live="polite"></p>
         <p id="stickerError" role="alert"></p>
       </section>
@@ -89,6 +95,7 @@ const el = id => dialog.querySelector('#' + id);
 
 let selectedQrIds = [];
 let selectedQrSlots = new Set();
+let qrPackMode = 'one-per-slot';
 let shippingLabels = [];
 let nextLabelUid = 1;
 let placingLabelUid = null;
@@ -134,8 +141,12 @@ function getShippingOwnerBySlot() {
   return map;
 }
 
-function getQrPlan() {
-  return L.assignItemsToSlots([...selectedQrSlots], getSelectedQrItems(), getShippingOccupiedSlots());
+function getQrPlan(occupiedOverride = null) {
+  const occupied = occupiedOverride !== null ? occupiedOverride : getShippingOccupiedSlots();
+  if (qrPackMode === 'all-in-one') {
+    return L.assignAllItemsToSingleSlot([...selectedQrSlots], getSelectedQrItems(), occupied);
+  }
+  return L.assignItemsToSlots([...selectedQrSlots], getSelectedQrItems(), occupied);
 }
 
 function setError(msg) {
@@ -328,7 +339,9 @@ function renderModeBanner() {
   } else {
     banner.className = '';
     const span = document.createElement('span');
-    span.textContent = '目前模式：點選下方格子，勾選／取消「感謝回函 QR 貼紙」的列印位置（未選留白）。';
+    span.textContent = qrPackMode === 'all-in-one'
+      ? '目前模式（全塞同一格）：點選下方 1 個格子放入全部勾選貼圖；若選了多格，僅使用格號最小的那格。'
+      : '目前模式：點選下方格子，勾選／取消「感謝回函 QR 貼紙」的列印位置（未選留白）。';
     banner.append(span);
   }
 }
@@ -337,8 +350,16 @@ function renderGrid() {
   const grid = el('stickerGrid');
   grid.replaceChildren();
 
+  const isAllInOne = qrPackMode === 'all-in-one';
+  el('stickerGridHint').textContent = isAllInOne
+    ? '同一格模式：全部勾選貼圖會塞進選定的 1 格；選多格時只使用格號最小那格'
+    : 'QR 貼紙依勾選順序填入已選格子（格號小到大）';
+
   const qrPlan = getQrPlan();
-  const qrBySlot = new Map(qrPlan.assignments.map(a => [a.slot, a.item]));
+  const qrBySlot = isAllInOne
+    ? new Map()
+    : new Map(qrPlan.assignments.map(a => [a.slot, a.item]));
+  const packedAssignment = isAllInOne ? (qrPlan.assignments[0] || null) : null;
   const shippingBySlot = getShippingOwnerBySlot();
   const activeLabel = shippingLabels.find(x => x.uid === placingLabelUid) || null;
 
@@ -350,6 +371,7 @@ function renderGrid() {
 
     const shippingOwner = shippingBySlot.get(s);
     const qrItem = qrBySlot.get(s);
+    const isPackedTarget = Boolean(packedAssignment && packedAssignment.slot === s);
     const isQrSelected = selectedQrSlots.has(s) && !shippingOwner;
 
     const head = document.createElement('div');
@@ -388,6 +410,20 @@ function renderGrid() {
         head.append(rm);
       }
       body.textContent = shippingOwner.labelTitle;
+    } else if (isPackedTarget) {
+      slotBtn.classList.add('is-qr-filled');
+      const tag = document.createElement('span');
+      tag.className = 'sticker-slot-tag';
+      tag.textContent = packedAssignment.items.length > 1
+        ? `QR 同格（${packedAssignment.items.length} 組）`
+        : 'QR 貼紙';
+      head.append(tag);
+      if (packedAssignment.items.length === 1) {
+        const only = packedAssignment.items[0];
+        body.textContent = `${only.id} · ${only.name || '專屬貼圖 ' + only.id}`;
+      } else {
+        body.textContent = `${packedAssignment.items.map(x => x.id).join('、')}（QR 約 ${packedAssignment.layout.qrSizeMm.toFixed(1)}mm）`;
+      }
     } else if (qrItem) {
       slotBtn.classList.add('is-qr-filled');
       const tag = document.createElement('span');
@@ -399,9 +435,15 @@ function renderGrid() {
       slotBtn.classList.add('is-qr-blank');
       const tag = document.createElement('span');
       tag.className = 'sticker-slot-tag';
-      tag.textContent = '已選（留白）';
-      head.append(tag);
-      body.textContent = '等待勾選貼圖';
+      if (isAllInOne && packedAssignment) {
+        tag.textContent = '多選（留白）';
+        head.append(tag);
+        body.textContent = `僅印第 ${packedAssignment.slot} 格`;
+      } else {
+        tag.textContent = '已選（留白）';
+        head.append(tag);
+        body.textContent = '等待勾選貼圖';
+      }
     } else {
       const tag = document.createElement('span');
       tag.className = 'sticker-slot-tag';
@@ -424,7 +466,30 @@ function renderGrid() {
 
   const shippingSlotCount = getShippingOccupiedSlots().size;
   const qrSlotCount = qrPlan.availableSlots.length;
-  el('stickerSlotSummary').textContent = `QR ${qrSlotCount} 格 · 寄件單 ${shippingSlotCount} 格`;
+  el('stickerSlotSummary').textContent = isAllInOne && packedAssignment
+    ? `QR 同格第 ${packedAssignment.slot} 格（${packedAssignment.items.length} 組）· 寄件單 ${shippingSlotCount} 格`
+    : `QR ${qrSlotCount} 格 · 寄件單 ${shippingSlotCount} 格`;
+
+  const packNoteEl = el('stickerPackNote');
+  if (isAllInOne && qrPlan.usedSmallestSlotNote) {
+    packNoteEl.textContent = qrPlan.usedSmallestSlotNote;
+    packNoteEl.hidden = false;
+  } else if (isAllInOne && packedAssignment && packedAssignment.layout && !packedAssignment.layout.qrTooSmall) {
+    packNoteEl.textContent = `同一格自動排版（${packedAssignment.layout.cols}×${packedAssignment.layout.rows}），每張 QR 邊長約 ${packedAssignment.layout.qrSizeMm.toFixed(1)} mm。`;
+    packNoteEl.hidden = false;
+  } else {
+    packNoteEl.textContent = '';
+    packNoteEl.hidden = true;
+  }
+
+  const warningEl = el('stickerWarning');
+  if (isAllInOne && qrPlan.qrTooSmall && qrPlan.qrWarning) {
+    warningEl.textContent = qrPlan.qrWarning;
+    warningEl.hidden = false;
+  } else {
+    warningEl.textContent = '';
+    warningEl.hidden = true;
+  }
 
   if (!errorText) {
     if (!qrPlan.ok) {
@@ -485,7 +550,7 @@ function autoPlaceShippingLabels() {
   let failedCount = 0;
   for (const label of unplaced) {
     const shippingOcc = getShippingOccupiedSlots(label.uid);
-    const qrPlan = L.assignItemsToSlots([...selectedQrSlots], getSelectedQrItems(), shippingOcc);
+    const qrPlan = getQrPlan(shippingOcc);
     const qrAssignedSlots = qrPlan.assignments.map(a => a.slot);
     // Avoid placed shipping labels and already-filled QR slots first
     let found = L.findNextAvailableSpan(label.spanRows, [...shippingOcc, ...selectedQrSlots]);
@@ -710,6 +775,77 @@ function buildQrCell(doc, assignment) {
   return cell;
 }
 
+function buildPackedQrCell(doc, assignment) {
+  const { slot, rect, items: packedItems, layout } = assignment;
+  if (packedItems.length === 1) {
+    return buildQrCell(doc, { slot, rect, item: packedItems[0] });
+  }
+
+  const cell = doc.createElement('article');
+  cell.className = 'sticker-cell sticker-packed-cell';
+  cell.dataset.slot = String(slot);
+  cell.dataset.packedCount = String(packedItems.length);
+  cell.dataset.qrSizeMm = String(layout.qrSizeMm);
+  cell.style.left = rect.x + 'mm';
+  cell.style.top = rect.y + 'mm';
+  cell.style.width = rect.width + 'mm';
+  cell.style.height = rect.height + 'mm';
+
+  if (layout.header) {
+    const headerEl = doc.createElement('div');
+    headerEl.className = 'sticker-packed-header';
+    headerEl.style.left = layout.header.x + 'mm';
+    headerEl.style.top = layout.header.y + 'mm';
+    headerEl.style.width = layout.header.width + 'mm';
+    headerEl.style.height = layout.header.height + 'mm';
+    headerEl.style.fontSize = layout.header.fontSizePt + 'pt';
+    headerEl.textContent = layout.header.text;
+    cell.append(headerEl);
+  }
+
+  for (const tile of layout.tiles) {
+    const tileEl = doc.createElement('div');
+    tileEl.className = 'sticker-packed-tile is-' + layout.arrangement;
+    tileEl.style.left = tile.x + 'mm';
+    tileEl.style.top = tile.y + 'mm';
+    tileEl.style.width = tile.width + 'mm';
+    tileEl.style.height = tile.height + 'mm';
+
+    const qrBox = doc.createElement('div');
+    qrBox.className = 'sticker-packed-qr';
+    qrBox.style.left = (tile.qrRect.x - tile.x) + 'mm';
+    qrBox.style.top = (tile.qrRect.y - tile.y) + 'mm';
+    qrBox.style.width = tile.qrRect.width + 'mm';
+    qrBox.style.height = tile.qrRect.height + 'mm';
+    qrBox.innerHTML = svgFor(qrUrl(tile.item));
+
+    const textBox = doc.createElement('div');
+    textBox.className = 'sticker-packed-text';
+    textBox.style.left = (tile.textRect.x - tile.x) + 'mm';
+    textBox.style.top = (tile.textRect.y - tile.y) + 'mm';
+    textBox.style.width = tile.textRect.width + 'mm';
+    textBox.style.height = tile.textRect.height + 'mm';
+
+    const titleText = tile.item.name || ('專屬貼圖 ' + tile.item.id);
+    const titleEl = doc.createElement('h2');
+    titleEl.className = 'sticker-packed-title';
+    titleEl.style.fontSize = tile.typography.titleFontPt + 'pt';
+    titleEl.style.webkitLineClamp = String(tile.typography.maxTitleLines);
+    titleEl.textContent = titleText;
+
+    const idEl = doc.createElement('div');
+    idEl.className = 'sticker-packed-id';
+    idEl.style.fontSize = tile.typography.idFontPt + 'pt';
+    idEl.textContent = 'QR 編號：' + tile.item.id;
+
+    textBox.append(titleEl, idEl);
+    tileEl.append(qrBox, textBox);
+    cell.append(tileEl);
+  }
+
+  return cell;
+}
+
 function buildShippingCell(doc, label, rect) {
   const cell = doc.createElement('article');
   cell.className = 'sticker-cell sticker-shipping-cell';
@@ -817,7 +953,7 @@ function openPreview() {
     sheet.append(buildScreenGridSvg(doc), buildCutGuidesSvg(doc, placedShippingRects));
 
     for (const assignment of qrPlan.assignments) {
-      sheet.append(buildQrCell(doc, assignment));
+      sheet.append(qrPackMode === 'all-in-one' ? buildPackedQrCell(doc, assignment) : buildQrCell(doc, assignment));
     }
     for (let i = 0; i < placedShipping.length; i++) {
       sheet.append(buildShippingCell(doc, placedShipping[i], placedShippingRects[i]));
@@ -835,7 +971,7 @@ function openStickerDialog(initialIds) {
     const validIds = new Set(getEnabledItems().filter(x => x.enabled !== false).map(x => x.id));
     selectedQrIds = initialIds.filter(id => validIds.has(id));
     if (selectedQrSlots.size === 0 && getShippingOccupiedSlots().size === 0 && selectedQrIds.length > 0) {
-      const autoCount = Math.min(selectedQrIds.length, L.SLOT_COUNT);
+      const autoCount = qrPackMode === 'all-in-one' ? 1 : Math.min(selectedQrIds.length, L.SLOT_COUNT);
       for (let s = 1; s <= autoCount; s++) selectedQrSlots.add(s);
     }
   }
@@ -871,6 +1007,13 @@ el('stickerClearSlots').onclick = () => {
   setError('');
   renderAll();
 };
+for (const radio of dialog.querySelectorAll('input[name="stickerQrPackMode"]')) {
+  radio.onchange = () => {
+    qrPackMode = radio.value === 'all-in-one' ? 'all-in-one' : 'one-per-slot';
+    setError('');
+    renderAll();
+  };
+}
 for (const radio of dialog.querySelectorAll('input[name="stickerShippingSpan"]')) {
   radio.onchange = () => {
     defaultShippingSpan = Number(radio.value) === 3 ? 3 : 1;

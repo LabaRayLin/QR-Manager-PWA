@@ -225,4 +225,213 @@ function approx(actual, expected, eps = 1e-6, label = '') {
   assert(shortPt > medPt && medPt > longPt);
 }
 
-console.log('PASS: sticker-layout 12-slot coordinates, slot assignment, shortage warning, rotation/scaling/centering, 3-slot span validation, cut guides');
+// Helpers for packed-cell geometry checks
+function rectInside(inner, outer, eps = 1e-6) {
+  return (
+    inner.x >= outer.x - eps &&
+    inner.y >= outer.y - eps &&
+    inner.x + inner.width <= outer.x + outer.width + eps &&
+    inner.y + inner.height <= outer.y + outer.height + eps
+  );
+}
+
+function rectsOverlap(a, b, eps = 1e-6) {
+  return (
+    a.x < b.x + b.width - eps &&
+    b.x < a.x + a.width - eps &&
+    a.y < b.y + b.height - eps &&
+    b.y < a.y + a.height - eps
+  );
+}
+
+// 8. Verify packed single-cell layout for 1..6 items (bounds, non-overlap, QR sizes, <18mm warning)
+{
+  assert.equal(L.MIN_RECOMMENDED_QR_MM, 18);
+
+  const cellBox = { x: 0, y: 0, width: L.CELL_WIDTH_MM, height: L.CELL_HEIGHT_MM };
+  const fakeItems = [
+    { id: '001', name: '範例貼圖 A' },
+    { id: '002', name: '範例貼圖 B' },
+    { id: '003', name: '範例貼圖 C' },
+    { id: '004', name: '範例貼圖 D' },
+    { id: '005', name: '範例貼圖 E' },
+    { id: '006', name: '範例貼圖 F' },
+    { id: '007', name: '範例貼圖 G' },
+    { id: '008', name: '範例貼圖 H' }
+  ];
+
+  // Empty list
+  const emptyLayout = L.computePackedCellLayout([]);
+  assert.equal(emptyLayout.count, 0);
+  assert.equal(emptyLayout.tiles.length, 0);
+  assert.equal(emptyLayout.qrTooSmall, false);
+
+  const qrSizes = {};
+  for (let n = 1; n <= 6; n++) {
+    const sub = fakeItems.slice(0, n);
+    const layout = L.computePackedCellLayout(sub);
+    qrSizes[n] = layout.qrSizeMm;
+
+    assert.equal(layout.count, n);
+    assert.equal(layout.tiles.length, n);
+    assert(layout.qrSizeMm > 0, `n=${n} qrSizeMm must be > 0`);
+
+    if (n >= 2) {
+      assert(layout.header && layout.header.text.length > 0, `n=${n} should have shared brand header`);
+      assert(rectInside(layout.header, cellBox), `n=${n} header must stay inside cell`);
+    }
+
+    for (let i = 0; i < layout.tiles.length; i++) {
+      const t = layout.tiles[i];
+      assert.equal(t.item.id, sub[i].id);
+      assert(t.width > 0 && t.height > 0, `n=${n} tile ${i} positive size`);
+      assert(rectInside(t, cellBox), `n=${n} tile ${i} must stay inside 105x49.5mm cell`);
+      assert(rectInside(t.qrRect, t), `n=${n} tile ${i} qrRect must stay inside tile`);
+      assert(rectInside(t.textRect, t), `n=${n} tile ${i} textRect must stay inside tile`);
+      approx(t.qrRect.width, layout.qrSizeMm, 1e-6, `n=${n} tile ${i} qr width`);
+      approx(t.qrRect.height, layout.qrSizeMm, 1e-6, `n=${n} tile ${i} qr height`);
+      assert(t.textRect.width > 0 && t.textRect.height > 0, `n=${n} tile ${i} textRect positive`);
+      assert(!rectsOverlap(t.qrRect, t.textRect), `n=${n} tile ${i} qrRect and textRect must not overlap`);
+      if (layout.header) {
+        assert(!rectsOverlap(layout.header, t), `n=${n} header must not overlap tile ${i}`);
+      }
+      assert(t.typography.titleFontPt >= 4.5, `n=${n} tile ${i} title font readable`);
+      assert(t.typography.idFontPt >= 4.5, `n=${n} tile ${i} id font readable`);
+      assert(t.typography.maxTitleLines >= 1, `n=${n} tile ${i} maxTitleLines >= 1`);
+
+      for (let j = i + 1; j < layout.tiles.length; j++) {
+        assert(!rectsOverlap(t, layout.tiles[j]), `n=${n} tiles ${i} and ${j} must not overlap`);
+      }
+    }
+  }
+
+  // Specific arrangement & QR size expectations
+  assert.equal(L.computePackedCellLayout(fakeItems.slice(0, 1)).qrSizeMm, 38);
+  const lay2 = L.computePackedCellLayout(fakeItems.slice(0, 2));
+  assert.equal(lay2.cols, 2);
+  assert.equal(lay2.rows, 1);
+  assert(lay2.qrSizeMm >= 28 && lay2.qrTooSmall === false);
+
+  const lay3 = L.computePackedCellLayout(fakeItems.slice(0, 3));
+  assert(lay3.qrSizeMm >= 28 && lay3.qrTooSmall === false);
+
+  const lay4 = L.computePackedCellLayout(fakeItems.slice(0, 4));
+  assert(lay4.qrSizeMm >= 22 && lay4.qrTooSmall === false);
+
+  const lay5 = L.computePackedCellLayout(fakeItems.slice(0, 5));
+  assert(lay5.qrSizeMm >= 18 && lay5.qrTooSmall === false);
+
+  // 6 items: QR drops below 18mm threshold and triggers warning while still valid
+  const lay6 = L.computePackedCellLayout(fakeItems.slice(0, 6));
+  assert.equal(lay6.cols, 3);
+  assert.equal(lay6.rows, 2);
+  assert(lay6.qrSizeMm > 15 && lay6.qrSizeMm < 18, `expected 6-up QR between 15 and 18mm, got ${lay6.qrSizeMm}`);
+  assert.equal(lay6.qrTooSmall, true);
+  assert(lay6.qrWarning.includes('QR 可能太小不好掃'));
+
+  // Threshold boundary check via custom minRecommendedQrMm
+  const customThreshold = L.computePackedCellLayout(fakeItems.slice(0, 4), { minRecommendedQrMm: 25 });
+  assert.equal(customThreshold.qrTooSmall, true);
+  assert(customThreshold.qrWarning.includes('QR 可能太小不好掃'));
+
+  // Non-increasing QR sizes from 1 to 6
+  assert(qrSizes[1] >= qrSizes[2] && qrSizes[2] >= qrSizes[3] && qrSizes[3] >= qrSizes[4] && qrSizes[4] >= qrSizes[5] && qrSizes[5] >= qrSizes[6]);
+
+  // High count (8 items) stays strictly inside cell and non-overlapping
+  const lay8 = L.computePackedCellLayout(fakeItems);
+  assert.equal(lay8.tiles.length, 8);
+  assert.equal(lay8.qrTooSmall, true);
+  for (let i = 0; i < lay8.tiles.length; i++) {
+    assert(rectInside(lay8.tiles[i], cellBox));
+    for (let j = i + 1; j < lay8.tiles.length; j++) {
+      assert(!rectsOverlap(lay8.tiles[i], lay8.tiles[j]));
+    }
+  }
+}
+
+// 9. Verify packed typography adapts to long names without overflowing
+{
+  const shortTypo = L.choosePackedTypography('範例貼圖 A', 32, 10.8);
+  const longTypo = L.choosePackedTypography('範例超長名稱測試客製化萌寵日常表情包全套精選完整紀念版本', 32, 10.8);
+  assert(shortTypo.titleFontPt > longTypo.titleFontPt);
+  assert(longTypo.maxTitleLines >= 2);
+}
+
+// 10. Verify all-in-one single-slot assignment (multi-slot picks smallest, empty slot error, occupied error, <18mm still printable)
+{
+  const fakeItems = [
+    { id: '001', name: '範例貼圖 A' },
+    { id: '002', name: '範例貼圖 B' },
+    { id: '003', name: '範例貼圖 C' },
+    { id: '004', name: '範例貼圖 D' },
+    { id: '005', name: '範例貼圖 E' },
+    { id: '006', name: '範例貼圖 F' }
+  ];
+
+  // Multiple selected slots [9, 4, 7] -> chooses smallest slot 4
+  const multi = L.assignAllItemsToSingleSlot([9, 4, 7], fakeItems.slice(0, 3));
+  assert.equal(multi.ok, true);
+  assert.equal(multi.targetSlot, 4);
+  assert.deepEqual(multi.extraSelectedSlots, [7, 9]);
+  assert.equal(multi.assignments.length, 1);
+  assert.equal(multi.assignments[0].slot, 4);
+  assert.deepEqual(multi.assignments[0].items.map(x => x.id), ['001', '002', '003']);
+  assert(multi.usedSmallestSlotNote.includes('第 4 格'));
+
+  // Single selected slot [6] -> no multi-slot note
+  const single = L.assignAllItemsToSingleSlot([6], fakeItems.slice(0, 2));
+  assert.equal(single.ok, true);
+  assert.equal(single.targetSlot, 6);
+  assert.deepEqual(single.extraSelectedSlots, []);
+  assert.equal(single.usedSmallestSlotNote, '');
+
+  // No slot selected -> blocked with clear prompt
+  const noSlot = L.assignAllItemsToSingleSlot([], fakeItems.slice(0, 2));
+  assert.equal(noSlot.ok, false);
+  assert.equal(noSlot.reason, 'no_slot_selected');
+  assert(noSlot.warning.length > 0);
+  assert.equal(noSlot.assignments.length, 0);
+
+  // Target slot occupied by shipping label -> blocked with clear prompt
+  const occSingle = L.assignAllItemsToSingleSlot([3], fakeItems.slice(0, 2), [3]);
+  assert.equal(occSingle.ok, false);
+  assert.equal(occSingle.reason, 'target_occupied');
+  assert.equal(occSingle.targetSlot, 3);
+  assert(occSingle.warning.includes('佔用'));
+
+  // Smallest selected slot occupied among multi-selection -> still flags target_occupied
+  const occSmallest = L.assignAllItemsToSingleSlot([5, 2, 8], fakeItems.slice(0, 2), [2]);
+  assert.equal(occSmallest.ok, false);
+  assert.equal(occSmallest.reason, 'target_occupied');
+  assert.equal(occSmallest.targetSlot, 2);
+
+  // Non-target slot occupied -> succeeds using smallest free slot 2
+  const occOther = L.assignAllItemsToSingleSlot([5, 2, 8], fakeItems.slice(0, 2), [5]);
+  assert.equal(occOther.ok, true);
+  assert.equal(occOther.targetSlot, 2);
+  assert.deepEqual(occOther.extraSelectedSlots, [8]);
+
+  // 6 items in valid slot -> still ok=true (printable) with qrTooSmall warning
+  const sixPacked = L.assignAllItemsToSingleSlot([1], fakeItems);
+  assert.equal(sixPacked.ok, true);
+  assert.equal(sixPacked.qrTooSmall, true);
+  assert(sixPacked.qrWarning.includes('QR 可能太小不好掃'));
+  assert.equal(sixPacked.assignments[0].items.length, 6);
+
+  // Zero items -> ok=true (allows shipping-only A4 print)
+  const zeroItems = L.assignAllItemsToSingleSlot([], [], [1, 3, 5]);
+  assert.equal(zeroItems.ok, true);
+  assert.equal(zeroItems.assignments.length, 0);
+}
+
+// 11. Verify browser VM loading exposes new packed-cell APIs
+{
+  const sandbox = { globalThis: null };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync(layoutPath, 'utf8'), sandbox, { filename: 'sticker-layout.js' });
+  assert.equal(typeof sandbox.StickerLayout.computePackedCellLayout, 'function');
+  assert.equal(typeof sandbox.StickerLayout.assignAllItemsToSingleSlot, 'function');
+  assert.equal(sandbox.StickerLayout.MIN_RECOMMENDED_QR_MM, 18);
+}
+
+console.log('PASS: sticker-layout 12-slot coordinates, slot assignment, shortage warning, rotation/scaling/centering, 3-slot span validation, cut guides, packed single-cell layout (1-6+)');

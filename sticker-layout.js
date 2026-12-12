@@ -13,6 +13,9 @@
   const SLOT_COUNT = COLS * ROWS;
   const CELL_WIDTH_MM = PAGE_WIDTH_MM / COLS; // 105
   const CELL_HEIGHT_MM = PAGE_HEIGHT_MM / ROWS; // 49.5
+  const MIN_RECOMMENDED_QR_MM = 18;
+  const PACKED_BRAND_TEXT = "AINO'S DAD · 謝謝您的支持";
+  const PT_TO_MM = 25.4 / 72;
   const EPS = 1e-9;
 
   function assertValidSlot(slotNumber) {
@@ -318,17 +321,436 @@
     return segments;
   }
 
-  function chooseTitleFontSizePt(title) {
-    const text = String(title || '').trim();
-    // Weighted character length (wide CJK chars count as 1, ASCII ~0.6)
+  function getTextWeight(text) {
+    const str = String(text || '').trim();
     let weight = 0;
-    for (const ch of text) {
+    for (const ch of str) {
       weight += ch.charCodeAt(0) > 127 ? 1 : 0.6;
     }
+    return weight;
+  }
+
+  function chooseTitleFontSizePt(title) {
+    const weight = getTextWeight(title);
     if (weight <= 10) return 12.5;
     if (weight <= 18) return 10.5;
     if (weight <= 28) return 9;
     return 8;
+  }
+
+  function choosePackedTypography(title, textWidthMm, textHeightMm) {
+    const safeW = Math.max(1, Number(textWidthMm) || 1);
+    const safeH = Math.max(1, Number(textHeightMm) || 1);
+    const weight = Math.max(1, getTextWeight(title));
+
+    let idFontPt = 5.2;
+    if (safeW >= 35) idFontPt = 7;
+    else if (safeW >= 22) idFontPt = 6.2;
+    else if (safeW >= 16) idFontPt = 5.6;
+
+    const idLineH = idFontPt * PT_TO_MM * 1.2;
+    const blockGap = safeH >= 14 ? 0.6 : 0.4;
+    const availTitleH = Math.max(2.2, safeH - idLineH - blockGap);
+
+    let maxTitlePt = 6;
+    if (safeW >= 40 && safeH >= 25) maxTitlePt = 12.5;
+    else if (safeW >= 30) maxTitlePt = 8;
+    else if (safeW >= 22) maxTitlePt = 7;
+    else if (safeW >= 16) maxTitlePt = 6.5;
+
+    const minTitlePt = 4.5;
+    let chosenPt = minTitlePt;
+    let chosenMaxLines = 1;
+
+    for (let pt = maxTitlePt; pt >= minTitlePt - EPS; pt -= 0.5) {
+      const roundedPt = Math.round(pt * 10) / 10;
+      const charW = roundedPt * PT_TO_MM;
+      const charsPerLine = Math.max(1, Math.floor(safeW / charW));
+      const neededLines = Math.max(1, Math.ceil(weight / charsPerLine));
+      const lineH = roundedPt * PT_TO_MM * 1.18;
+      const maxLines = Math.max(1, Math.floor((availTitleH + EPS) / lineH));
+      chosenPt = roundedPt;
+      chosenMaxLines = maxLines;
+      if (neededLines <= maxLines) {
+        break;
+      }
+    }
+
+    return {
+      titleFontPt: chosenPt,
+      idFontPt,
+      maxTitleLines: chosenMaxLines
+    };
+  }
+
+  function comparePackedCandidates(a, b) {
+    if (!b) return 1;
+    if (Math.abs(a.qrSizeMm - b.qrSizeMm) > 0.05) {
+      return a.qrSizeMm - b.qrSizeMm;
+    }
+    if (a.wasted !== b.wasted) {
+      return b.wasted - a.wasted; // fewer empty grid cells is better
+    }
+    if (a.rows !== b.rows) {
+      return b.rows - a.rows; // fewer rows is cleaner
+    }
+    return a.textArea - b.textArea;
+  }
+
+  function computePackedCellLayout(itemsToPack, options = {}) {
+    const list = Array.isArray(itemsToPack) ? itemsToPack : [];
+    const count = list.length;
+    const cellWidthMm = typeof options.cellWidthMm === 'number' && options.cellWidthMm > 0
+      ? options.cellWidthMm
+      : CELL_WIDTH_MM;
+    const cellHeightMm = typeof options.cellHeightMm === 'number' && options.cellHeightMm > 0
+      ? options.cellHeightMm
+      : CELL_HEIGHT_MM;
+    const minRecommendedQrMm = typeof options.minRecommendedQrMm === 'number' && options.minRecommendedQrMm > 0
+      ? options.minRecommendedQrMm
+      : MIN_RECOMMENDED_QR_MM;
+    const brandText = typeof options.brandText === 'string' && options.brandText.trim()
+      ? options.brandText.trim()
+      : PACKED_BRAND_TEXT;
+
+    if (count === 0) {
+      return {
+        count: 0,
+        cols: 0,
+        rows: 0,
+        arrangement: 'empty',
+        qrSizeMm: 0,
+        minRecommendedQrMm,
+        qrTooSmall: false,
+        qrWarning: '',
+        cellWidthMm,
+        cellHeightMm,
+        header: null,
+        tiles: []
+      };
+    }
+
+    if (count === 1) {
+      const padX = Math.min(4.5, cellWidthMm * 0.08);
+      const padY = Math.min(3.5, cellHeightMm * 0.1);
+      const innerW = cellWidthMm - padX * 2;
+      const innerH = cellHeightMm - padY * 2;
+      const qrTextGap = Math.min(3.5, innerW * 0.06);
+      const qrSizeMm = Math.floor((Math.min(38, innerH, innerW * 0.45) + EPS) * 10) / 10;
+      const qrRect = {
+        x: padX + innerW - qrSizeMm,
+        y: padY + (innerH - qrSizeMm) / 2,
+        width: qrSizeMm,
+        height: qrSizeMm
+      };
+      const textRect = {
+        x: padX,
+        y: padY,
+        width: innerW - qrSizeMm - qrTextGap,
+        height: innerH
+      };
+      const item = list[0];
+      const titleText = (item && item.name) || (item && item.id ? '專屬貼圖 ' + item.id : '');
+      const qrTooSmall = qrSizeMm < minRecommendedQrMm - EPS;
+      return {
+        count: 1,
+        cols: 1,
+        rows: 1,
+        arrangement: 'horizontal',
+        qrSizeMm,
+        minRecommendedQrMm,
+        qrTooSmall,
+        qrWarning: qrTooSmall
+          ? `每張 QR 邊長約 ${qrSizeMm.toFixed(1)} mm（小於 ${minRecommendedQrMm} mm），QR 可能太小不好掃，但仍可預覽列印。`
+          : '',
+        cellWidthMm,
+        cellHeightMm,
+        header: null,
+        tiles: [
+          {
+            index: 0,
+            row: 0,
+            col: 0,
+            item,
+            x: padX,
+            y: padY,
+            width: innerW,
+            height: innerH,
+            qrRect,
+            textRect,
+            typography: {
+              titleFontPt: chooseTitleFontSizePt(titleText),
+              idFontPt: 8,
+              maxTitleLines: 3
+            }
+          }
+        ]
+      };
+    }
+
+    const padX = Math.min(2.5, cellWidthMm * 0.05);
+    const padY = Math.min(2.0, cellHeightMm * 0.06);
+    const headerHeight = 3.0;
+    const headerGap = 1.0;
+    const header = {
+      x: padX,
+      y: padY,
+      width: cellWidthMm - padX * 2,
+      height: headerHeight,
+      text: brandText,
+      fontSizePt: 6.5
+    };
+    const gridX = padX;
+    const gridY = padY + headerHeight + headerGap;
+    const gridW = cellWidthMm - padX * 2;
+    const gridH = cellHeightMm - padY - gridY;
+
+    const maxRows = Math.min(count, Math.max(4, Math.ceil(Math.sqrt(count))));
+    let best = null;
+
+    for (let rows = 1; rows <= maxRows; rows++) {
+      const cols = Math.ceil(count / rows);
+      const gapX = cols <= 2 ? 2.5 : (cols <= 4 ? 1.8 : 1.2);
+      const gapY = rows === 1 ? 0 : (rows === 2 ? 1.5 : 1.0);
+      const tileW = (gridW - gapX * (cols - 1)) / cols;
+      const tileH = (gridH - gapY * (rows - 1)) / rows;
+      if (tileW <= 1 || tileH <= 1) continue;
+
+      const wasted = cols * rows - count;
+
+      // Candidate A: vertical (QR on top, name + ID below)
+      const vGap = tileH >= 30 ? 1.0 : 0.6;
+      const minTextH = tileH >= 35 ? (tileW >= 28 ? 10.8 : 9.8) : (tileH >= 18 ? 7.2 : Math.min(5.2, tileH * 0.42));
+      const availQrH = tileH - minTextH - vGap;
+      if (availQrH > 1) {
+        const qrSizeV = Math.floor((Math.min(tileW, availQrH) + EPS) * 10) / 10;
+        if (qrSizeV > 0) {
+          const candV = {
+            cols,
+            rows,
+            arrangement: 'vertical',
+            gapX,
+            gapY,
+            tileW,
+            tileH,
+            qrTextGap: vGap,
+            qrSizeMm: qrSizeV,
+            wasted,
+            textArea: tileW * (tileH - qrSizeV - vGap)
+          };
+          if (comparePackedCandidates(candV, best) > 0) best = candV;
+        }
+      }
+
+      // Candidate B: horizontal (name + ID on left, QR on right)
+      const hGap = tileW >= 35 ? 1.5 : (tileW >= 25 ? 1.2 : 0.8);
+      const minTextW = Math.max(tileW >= 28 ? 13.5 : Math.min(8.5, tileW * 0.45), tileW * 0.42);
+      const availQrW = tileW - minTextW - hGap;
+      if (availQrW > 1) {
+        const qrSizeH = Math.floor((Math.min(availQrW, tileH) + EPS) * 10) / 10;
+        if (qrSizeH > 0) {
+          const candH = {
+            cols,
+            rows,
+            arrangement: 'horizontal',
+            gapX,
+            gapY,
+            tileW,
+            tileH,
+            qrTextGap: hGap,
+            qrSizeMm: qrSizeH,
+            wasted,
+            textArea: (tileW - qrSizeH - hGap) * tileH
+          };
+          if (comparePackedCandidates(candH, best) > 0) best = candH;
+        }
+      }
+    }
+
+    // Fallback for extremely high counts
+    if (!best) {
+      const rows = Math.max(1, Math.ceil(Math.sqrt(count * (gridH / gridW))));
+      const cols = Math.ceil(count / rows);
+      const gapX = 0.6;
+      const gapY = rows > 1 ? 0.6 : 0;
+      const tileW = Math.max(1, (gridW - gapX * (cols - 1)) / cols);
+      const tileH = Math.max(1, (gridH - gapY * (rows - 1)) / rows);
+      const qrTextGap = 0.4;
+      const qrSizeMm = Math.max(0.5, Math.floor((Math.min(tileW, tileH * 0.55) + EPS) * 10) / 10);
+      best = {
+        cols,
+        rows,
+        arrangement: 'vertical',
+        gapX,
+        gapY,
+        tileW,
+        tileH,
+        qrTextGap,
+        qrSizeMm,
+        wasted: cols * rows - count,
+        textArea: tileW * Math.max(0.5, tileH - qrSizeMm - qrTextGap)
+      };
+    }
+
+    const tiles = [];
+    for (let i = 0; i < count; i++) {
+      const item = list[i];
+      const row = Math.floor(i / best.cols);
+      const col = i % best.cols;
+      const x = gridX + col * (best.tileW + best.gapX);
+      const y = gridY + row * (best.tileH + best.gapY);
+      const width = best.tileW;
+      const height = best.tileH;
+
+      let qrRect;
+      let textRect;
+      if (best.arrangement === 'vertical') {
+        qrRect = {
+          x: x + (width - best.qrSizeMm) / 2,
+          y,
+          width: best.qrSizeMm,
+          height: best.qrSizeMm
+        };
+        textRect = {
+          x,
+          y: y + best.qrSizeMm + best.qrTextGap,
+          width,
+          height: height - best.qrSizeMm - best.qrTextGap
+        };
+      } else {
+        qrRect = {
+          x: x + width - best.qrSizeMm,
+          y: y + (height - best.qrSizeMm) / 2,
+          width: best.qrSizeMm,
+          height: best.qrSizeMm
+        };
+        textRect = {
+          x,
+          y,
+          width: width - best.qrSizeMm - best.qrTextGap,
+          height
+        };
+      }
+
+      const titleText = (item && item.name) || (item && item.id ? '專屬貼圖 ' + item.id : '');
+      tiles.push({
+        index: i,
+        row,
+        col,
+        item,
+        x,
+        y,
+        width,
+        height,
+        qrRect,
+        textRect,
+        typography: choosePackedTypography(titleText, textRect.width, textRect.height)
+      });
+    }
+
+    const qrTooSmall = best.qrSizeMm < minRecommendedQrMm - EPS;
+    const qrWarning = qrTooSmall
+      ? `同一格塞入 ${count} 組貼圖時，每張 QR 邊長約 ${best.qrSizeMm.toFixed(1)} mm（小於 ${minRecommendedQrMm} mm），QR 可能太小不好掃，但仍可預覽列印。`
+      : '';
+
+    return {
+      count,
+      cols: best.cols,
+      rows: best.rows,
+      arrangement: best.arrangement,
+      qrSizeMm: best.qrSizeMm,
+      minRecommendedQrMm,
+      qrTooSmall,
+      qrWarning,
+      cellWidthMm,
+      cellHeightMm,
+      header,
+      tiles
+    };
+  }
+
+  function assignAllItemsToSingleSlot(selectedSlots, itemsToPlace, occupiedSlots = [], options = {}) {
+    const occupiedSet = toSlotSet(occupiedSlots);
+    const normalizedSelected = [...toSlotSet(selectedSlots)].sort((a, b) => a - b);
+    const availableSlots = normalizedSelected.filter(s => !occupiedSet.has(s));
+    const list = Array.isArray(itemsToPlace) ? itemsToPlace : [];
+
+    if (list.length === 0) {
+      return {
+        ok: true,
+        reason: null,
+        targetSlot: availableSlots.length > 0 ? availableSlots[0] : null,
+        extraSelectedSlots: availableSlots.slice(1),
+        availableSlots,
+        assignments: [],
+        layout: null,
+        warning: '',
+        usedSmallestSlotNote: '',
+        qrTooSmall: false,
+        qrWarning: ''
+      };
+    }
+
+    const layout = computePackedCellLayout(list, options);
+
+    if (normalizedSelected.length === 0) {
+      return {
+        ok: false,
+        reason: 'no_slot_selected',
+        targetSlot: null,
+        extraSelectedSlots: [],
+        availableSlots: [],
+        assignments: [],
+        layout,
+        warning: `已勾選 ${list.length} 組貼圖（同一格模式），但尚未選擇任何格子，請點選右側要放置的格子。`,
+        usedSmallestSlotNote: '',
+        qrTooSmall: layout.qrTooSmall,
+        qrWarning: layout.qrWarning
+      };
+    }
+
+    const targetSlot = normalizedSelected[0];
+    if (occupiedSet.has(targetSlot)) {
+      return {
+        ok: false,
+        reason: 'target_occupied',
+        targetSlot,
+        extraSelectedSlots: normalizedSelected.slice(1),
+        availableSlots,
+        assignments: [],
+        layout,
+        warning: `目標第 ${targetSlot} 格已被寄件單佔用，請改選其他空格或先移出該格寄件單。`,
+        usedSmallestSlotNote: '',
+        qrTooSmall: layout.qrTooSmall,
+        qrWarning: layout.qrWarning
+      };
+    }
+
+    const extraSelectedSlots = availableSlots.slice(1);
+    const usedSmallestSlotNote = extraSelectedSlots.length > 0
+      ? `已選多格（第 ${availableSlots.join('、')} 格），同一格模式僅使用格號最小的第 ${targetSlot} 格，其餘留白。`
+      : '';
+
+    return {
+      ok: true,
+      reason: null,
+      targetSlot,
+      extraSelectedSlots,
+      availableSlots,
+      assignments: [
+        {
+          slot: targetSlot,
+          rect: getSlotRect(targetSlot),
+          items: list,
+          layout
+        }
+      ],
+      layout,
+      warning: '',
+      usedSmallestSlotNote,
+      qrTooSmall: layout.qrTooSmall,
+      qrWarning: layout.qrWarning
+    };
   }
 
   return {
@@ -339,15 +761,20 @@
     SLOT_COUNT,
     CELL_WIDTH_MM,
     CELL_HEIGHT_MM,
+    MIN_RECOMMENDED_QR_MM,
+    PACKED_BRAND_TEXT,
     getSlotCoords,
     getSlotRect,
     getSpanRect,
     checkVerticalSpan,
     validateVerticalSpanSlots,
     assignItemsToSlots,
+    assignAllItemsToSingleSlot,
+    computePackedCellLayout,
     findNextAvailableSpan,
     fitMediaToBox,
     computeCutGuideSegments,
-    chooseTitleFontSizePt
+    chooseTitleFontSizePt,
+    choosePackedTypography
   };
 });
