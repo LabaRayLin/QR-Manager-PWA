@@ -431,7 +431,113 @@ function rectsOverlap(a, b, eps = 1e-6) {
   vm.runInNewContext(fs.readFileSync(layoutPath, 'utf8'), sandbox, { filename: 'sticker-layout.js' });
   assert.equal(typeof sandbox.StickerLayout.computePackedCellLayout, 'function');
   assert.equal(typeof sandbox.StickerLayout.assignAllItemsToSingleSlot, 'function');
+  assert.equal(typeof sandbox.StickerLayout.resolveStickerTitle, 'function');
+  assert.equal(typeof sandbox.StickerLayout.getAutoSelectSlotCount, 'function');
+  assert.equal(sandbox.StickerLayout.DEFAULT_QR_PACK_MODE, 'all-in-one');
   assert.equal(sandbox.StickerLayout.MIN_RECOMMENDED_QR_MM, 18);
 }
 
-console.log('PASS: sticker-layout 12-slot coordinates, slot assignment, shortage warning, rotation/scaling/centering, 3-slot span validation, cut guides, packed single-cell layout (1-6+)');
+// 12. Verify default pack mode is all-in-one, auto-select slot count, and UI/SW wiring
+{
+  assert.equal(L.DEFAULT_QR_PACK_MODE, 'all-in-one');
+  assert.equal(L.getAutoSelectSlotCount('all-in-one', 0), 0);
+  assert.equal(L.getAutoSelectSlotCount('all-in-one', 1), 1);
+  assert.equal(L.getAutoSelectSlotCount('all-in-one', 4), 1);
+  assert.equal(L.getAutoSelectSlotCount('all-in-one', 6), 1);
+  assert.equal(L.getAutoSelectSlotCount('one-per-slot', 0), 0);
+  assert.equal(L.getAutoSelectSlotCount('one-per-slot', 3), 3);
+  assert.equal(L.getAutoSelectSlotCount('one-per-slot', 15), 12);
+
+  const stickerJs = fs.readFileSync(path.join(__dirname, 'sticker.js'), 'utf8');
+  assert(
+    /<input[^>]*name="stickerQrPackMode"[^>]*value="all-in-one"[^>]*checked/.test(stickerJs),
+    'sticker.js should check all-in-one radio by default'
+  );
+  assert(
+    !/<input[^>]*name="stickerQrPackMode"[^>]*value="one-per-slot"[^>]*checked/.test(stickerJs),
+    'sticker.js should not check one-per-slot radio by default'
+  );
+  assert(
+    /value="one-per-slot"/.test(stickerJs),
+    'sticker.js must keep one-per-slot option available'
+  );
+  assert(
+    /let qrPackMode\s*=\s*L\.DEFAULT_QR_PACK_MODE\s*\|\|\s*'all-in-one'/.test(stickerJs),
+    'sticker.js should initialize qrPackMode to all-in-one'
+  );
+
+  const stickerCss = fs.readFileSync(path.join(__dirname, 'sticker.css'), 'utf8');
+  assert(
+    /\.sticker-packed-title\s*\{[^}]*min-height:\s*1\.16em/.test(stickerCss),
+    'sticker.css should protect .sticker-packed-title min-height so QR ID cannot squeeze it out'
+  );
+
+  const swJs = fs.readFileSync(path.join(__dirname, 'sw.js'), 'utf8');
+  assert(swJs.includes("qr-manager-v13"), 'sw.js cache version should be qr-manager-v13');
+}
+
+// 13. Verify packed mode outputs every sticker name (1..12 items), fallback naming, and non-overlapping typography fit
+{
+  assert.equal(L.resolveStickerTitle({ id: '001', name: '範例貼圖 A' }), '範例貼圖 A');
+  assert.equal(L.resolveStickerTitle({ id: '002', name: '' }), '專屬貼圖 002');
+  assert.equal(L.resolveStickerTitle({ id: '003', name: '   ' }), '專屬貼圖 003');
+  assert.equal(L.resolveStickerTitle({ id: '004' }), '專屬貼圖 004');
+
+  const PT_TO_MM = 25.4 / 72;
+  const cellBox = { x: 0, y: 0, width: L.CELL_WIDTH_MM, height: L.CELL_HEIGHT_MM };
+  const namedPool = [
+    { id: '001', name: '範例貼圖 A' },
+    { id: '002', name: '' },
+    { id: '003', name: '範例可愛小柴犬日常貼圖組' },
+    { id: '004', name: '   ' },
+    { id: '005', name: '範例超長名稱測試客製化萌寵日常表情包精選完整第一彈' },
+    { id: '006', name: '範例貼圖 F' },
+    { id: '007', name: '範例貼圖 G 節慶特別版' },
+    { id: '008', name: '範例貼圖 H' },
+    { id: '009', name: '範例貼圖 I' },
+    { id: '010', name: '範例貼圖 J 超長名稱測試版本' },
+    { id: '011', name: '' },
+    { id: '012', name: '範例貼圖 L' }
+  ];
+
+  for (const n of [1, 2, 3, 4, 5, 6, 8, 10, 12]) {
+    const sub = namedPool.slice(0, n);
+    const layout = L.computePackedCellLayout(sub);
+    assert.equal(layout.tiles.length, n);
+
+    for (let i = 0; i < n; i++) {
+      const t = layout.tiles[i];
+      const expectedTitle = L.resolveStickerTitle(sub[i]);
+      assert.equal(t.title, expectedTitle, `n=${n} tile ${i} title mismatch`);
+      assert(t.title.length > 0, `n=${n} tile ${i} must have non-empty title`);
+
+      // Name box strictly inside tile and cell, no overlap with QR, header, or other tiles
+      assert(rectInside(t.textRect, t), `n=${n} tile ${i} textRect inside tile`);
+      assert(rectInside(t.textRect, cellBox), `n=${n} tile ${i} textRect inside cell`);
+      assert(!rectsOverlap(t.textRect, t.qrRect), `n=${n} tile ${i} textRect not overlapping qrRect`);
+      if (layout.header) {
+        assert(!rectsOverlap(t.textRect, layout.header), `n=${n} tile ${i} textRect not overlapping header`);
+      }
+      for (let j = i + 1; j < n; j++) {
+        assert(!rectsOverlap(t.textRect, layout.tiles[j].textRect), `n=${n} textRect ${i} and ${j} not overlapping`);
+        assert(!rectsOverlap(t.textRect, layout.tiles[j].qrRect), `n=${n} textRect ${i} not overlapping qrRect ${j}`);
+      }
+
+      // Typography is readable, title stays primary (>= idFontPt), and fits vertically without squeezing title out
+      assert(t.typography.titleFontPt >= 4.5 && t.typography.titleFontPt <= 12.5, `n=${n} tile ${i} titleFontPt reasonable`);
+      assert(t.typography.idFontPt >= 4.5, `n=${n} tile ${i} idFontPt reasonable`);
+      assert(t.typography.idFontPt <= t.typography.titleFontPt, `n=${n} tile ${i} idFontPt <= titleFontPt`);
+      assert(t.typography.maxTitleLines >= 1, `n=${n} tile ${i} maxTitleLines >= 1`);
+
+      const titleHeightMm = t.typography.maxTitleLines * t.typography.titleFontPt * PT_TO_MM * 1.16;
+      const idHeightMm = t.typography.idFontPt * PT_TO_MM * 1.15;
+      const cssGapMm = 0.4;
+      assert(
+        titleHeightMm + cssGapMm + idHeightMm <= t.textRect.height + 0.05,
+        `n=${n} tile ${i} title (${titleHeightMm.toFixed(2)}mm) + gap + id (${idHeightMm.toFixed(2)}mm) must fit in textRect.height (${t.textRect.height.toFixed(2)}mm)`
+      );
+    }
+  }
+}
+
+console.log('PASS: sticker-layout 12-slot coordinates, slot assignment, shortage warning, rotation/scaling/centering, 3-slot span validation, cut guides, packed single-cell default & titles (1-12)');

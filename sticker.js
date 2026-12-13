@@ -33,8 +33,8 @@ dialog.innerHTML = `
           <span id="stickerQrCount" class="sticker-badge">已勾選 0 組</span>
         </div>
         <div class="sticker-span-options sticker-pack-options" role="radiogroup" aria-label="QR 貼紙排法">
-          <label class="sticker-radio"><input type="radio" name="stickerQrPackMode" value="one-per-slot" checked><span>每張貼圖一格（預設）</span></label>
-          <label class="sticker-radio"><input type="radio" name="stickerQrPackMode" value="all-in-one"><span>勾選的貼圖全塞同一格（選多格時取格號最小那格）</span></label>
+          <label class="sticker-radio"><input type="radio" name="stickerQrPackMode" value="all-in-one" checked><span>勾選的貼圖全塞同一格（預設，選多格時取格號最小那格）</span></label>
+          <label class="sticker-radio"><input type="radio" name="stickerQrPackMode" value="one-per-slot"><span>每張貼圖一格</span></label>
         </div>
         <label>搜尋貼圖<input id="stickerQrSearch" placeholder="編號或名稱"></label>
         <div id="stickerQrChoices"></div>
@@ -71,7 +71,7 @@ dialog.innerHTML = `
             <button id="stickerSelectAll" type="button" class="secondary">全選</button>
             <button id="stickerClearSlots" type="button" class="secondary">清除</button>
           </div>
-          <span id="stickerGridHint" class="hint">QR 貼紙依勾選順序填入已選格子（格號小到大）</span>
+          <span id="stickerGridHint" class="hint">同一格模式：全部勾選貼圖會塞進選定的 1 格；選多格時只使用格號最小那格</span>
         </div>
         <div id="stickerGrid" role="group" aria-label="12 格貼紙位置"></div>
         <div class="sticker-options-row">
@@ -95,7 +95,7 @@ const el = id => dialog.querySelector('#' + id);
 
 let selectedQrIds = [];
 let selectedQrSlots = new Set();
-let qrPackMode = 'one-per-slot';
+let qrPackMode = L.DEFAULT_QR_PACK_MODE || 'all-in-one';
 let shippingLabels = [];
 let nextLabelUid = 1;
 let placingLabelUid = null;
@@ -826,11 +826,12 @@ function buildPackedQrCell(doc, assignment) {
     textBox.style.width = tile.textRect.width + 'mm';
     textBox.style.height = tile.textRect.height + 'mm';
 
-    const titleText = tile.item.name || ('專屬貼圖 ' + tile.item.id);
+    const titleText = tile.title || L.resolveStickerTitle(tile.item);
     const titleEl = doc.createElement('h2');
     titleEl.className = 'sticker-packed-title';
     titleEl.style.fontSize = tile.typography.titleFontPt + 'pt';
     titleEl.style.webkitLineClamp = String(tile.typography.maxTitleLines);
+    titleEl.style.lineClamp = String(tile.typography.maxTitleLines);
     titleEl.textContent = titleText;
 
     const idEl = doc.createElement('div');
@@ -970,10 +971,10 @@ function openStickerDialog(initialIds) {
   if (Array.isArray(initialIds)) {
     const validIds = new Set(getEnabledItems().filter(x => x.enabled !== false).map(x => x.id));
     selectedQrIds = initialIds.filter(id => validIds.has(id));
-    if (selectedQrSlots.size === 0 && getShippingOccupiedSlots().size === 0 && selectedQrIds.length > 0) {
-      const autoCount = qrPackMode === 'all-in-one' ? 1 : Math.min(selectedQrIds.length, L.SLOT_COUNT);
-      for (let s = 1; s <= autoCount; s++) selectedQrSlots.add(s);
-    }
+  }
+  if (selectedQrSlots.size === 0 && getShippingOccupiedSlots().size === 0 && selectedQrIds.length > 0) {
+    const autoCount = L.getAutoSelectSlotCount(qrPackMode, selectedQrIds.length);
+    for (let s = 1; s <= autoCount; s++) selectedQrSlots.add(s);
   }
   setError('');
   renderAll();

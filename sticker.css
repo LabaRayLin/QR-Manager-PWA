@@ -611,11 +611,14 @@ body.sticker-preview-body {
   color: #1c3a31;
   font-weight: 700;
   line-height: 1.16;
+  flex: 0 1 auto;
+  min-height: 1.16em;
   overflow-wrap: anywhere;
   word-break: break-word;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sticker-packed-id {
   color: #355a48;

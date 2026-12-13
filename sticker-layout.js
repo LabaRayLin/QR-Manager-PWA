@@ -15,8 +15,22 @@
   const CELL_HEIGHT_MM = PAGE_HEIGHT_MM / ROWS; // 49.5
   const MIN_RECOMMENDED_QR_MM = 18;
   const PACKED_BRAND_TEXT = "AINO'S DAD · 謝謝您的支持";
+  const DEFAULT_QR_PACK_MODE = 'all-in-one';
   const PT_TO_MM = 25.4 / 72;
   const EPS = 1e-9;
+
+  function resolveStickerTitle(item) {
+    const name = item && typeof item.name === 'string' ? item.name.trim() : '';
+    if (name) return name;
+    const id = item && item.id !== undefined && item.id !== null ? String(item.id).trim() : '';
+    return id ? `專屬貼圖 ${id}` : '專屬貼圖';
+  }
+
+  function getAutoSelectSlotCount(packMode, itemCount) {
+    const count = Math.max(0, Math.floor(Number(itemCount) || 0));
+    if (count === 0) return 0;
+    return packMode === 'all-in-one' ? 1 : Math.min(count, SLOT_COUNT);
+  }
 
   function assertValidSlot(slotNumber) {
     if (!Number.isInteger(slotNumber) || slotNumber < 1 || slotNumber > SLOT_COUNT) {
@@ -343,14 +357,12 @@
     const safeH = Math.max(1, Number(textHeightMm) || 1);
     const weight = Math.max(1, getTextWeight(title));
 
-    let idFontPt = 5.2;
-    if (safeW >= 35) idFontPt = 7;
-    else if (safeW >= 22) idFontPt = 6.2;
-    else if (safeW >= 16) idFontPt = 5.6;
+    let baseIdFontPt = 5.2;
+    if (safeW >= 35) baseIdFontPt = 7;
+    else if (safeW >= 22) baseIdFontPt = 6.2;
+    else if (safeW >= 16) baseIdFontPt = 5.6;
 
-    const idLineH = idFontPt * PT_TO_MM * 1.2;
     const blockGap = safeH >= 14 ? 0.6 : 0.4;
-    const availTitleH = Math.max(2.2, safeH - idLineH - blockGap);
 
     let maxTitlePt = 6;
     if (safeW >= 40 && safeH >= 25) maxTitlePt = 12.5;
@@ -360,16 +372,21 @@
 
     const minTitlePt = 4.5;
     let chosenPt = minTitlePt;
+    let chosenIdPt = Math.max(minTitlePt, Math.min(baseIdFontPt, chosenPt));
     let chosenMaxLines = 1;
 
     for (let pt = maxTitlePt; pt >= minTitlePt - EPS; pt -= 0.5) {
       const roundedPt = Math.round(pt * 10) / 10;
+      const candidateIdPt = Math.max(minTitlePt, Math.min(baseIdFontPt, roundedPt));
+      const idLineH = candidateIdPt * PT_TO_MM * 1.2;
+      const lineH = roundedPt * PT_TO_MM * 1.18;
+      const availTitleH = Math.max(lineH, safeH - idLineH - blockGap);
       const charW = roundedPt * PT_TO_MM;
       const charsPerLine = Math.max(1, Math.floor(safeW / charW));
       const neededLines = Math.max(1, Math.ceil(weight / charsPerLine));
-      const lineH = roundedPt * PT_TO_MM * 1.18;
       const maxLines = Math.max(1, Math.floor((availTitleH + EPS) / lineH));
       chosenPt = roundedPt;
+      chosenIdPt = candidateIdPt;
       chosenMaxLines = maxLines;
       if (neededLines <= maxLines) {
         break;
@@ -378,7 +395,7 @@
 
     return {
       titleFontPt: chosenPt,
-      idFontPt,
+      idFontPt: chosenIdPt,
       maxTitleLines: chosenMaxLines
     };
   }
@@ -450,7 +467,7 @@
         height: innerH
       };
       const item = list[0];
-      const titleText = (item && item.name) || (item && item.id ? '專屬貼圖 ' + item.id : '');
+      const titleText = resolveStickerTitle(item);
       const qrTooSmall = qrSizeMm < minRecommendedQrMm - EPS;
       return {
         count: 1,
@@ -472,6 +489,7 @@
             row: 0,
             col: 0,
             item,
+            title: titleText,
             x: padX,
             y: padY,
             width: innerW,
@@ -632,12 +650,13 @@
         };
       }
 
-      const titleText = (item && item.name) || (item && item.id ? '專屬貼圖 ' + item.id : '');
+      const titleText = resolveStickerTitle(item);
       tiles.push({
         index: i,
         row,
         col,
         item,
+        title: titleText,
         x,
         y,
         width,
@@ -763,6 +782,9 @@
     CELL_HEIGHT_MM,
     MIN_RECOMMENDED_QR_MM,
     PACKED_BRAND_TEXT,
+    DEFAULT_QR_PACK_MODE,
+    resolveStickerTitle,
+    getAutoSelectSlotCount,
     getSlotCoords,
     getSlotRect,
     getSpanRect,
