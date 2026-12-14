@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "65cdb9b6-c4c2-4f0b-92bf-ce9b9c214270",
+  "revision": "794f874e-7229-450b-a5b8-1e4c9d894a21",
   "items": [
     {
       "id": "001",
@@ -114,6 +114,12 @@
       "id": "019",
       "name": "我是王胖虎",
       "url": "https://line.me/S/sticker/38639956",
+      "enabled": true
+    },
+    {
+      "id": "020",
+      "name": "Tina 4",
+      "url": "https://line.me/S/sticker/38693713",
       "enabled": true
     }
   ]
