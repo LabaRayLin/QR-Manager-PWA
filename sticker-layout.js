@@ -8,10 +8,12 @@
 
   const PAGE_WIDTH_MM = 210;
   const PAGE_HEIGHT_MM = 297;
+  const SIDE_MARGIN_MM = 25;
+  const PRINTABLE_WIDTH_MM = PAGE_WIDTH_MM - SIDE_MARGIN_MM * 2; // 160
   const COLS = 2;
   const ROWS = 6;
   const SLOT_COUNT = COLS * ROWS;
-  const CELL_WIDTH_MM = PAGE_WIDTH_MM / COLS; // 105
+  const CELL_WIDTH_MM = PRINTABLE_WIDTH_MM / COLS; // 80
   const CELL_HEIGHT_MM = PAGE_HEIGHT_MM / ROWS; // 49.5
   const MIN_RECOMMENDED_QR_MM = 18;
   const PACKED_BRAND_TEXT = "AINO'S DAD · 謝謝您的支持";
@@ -65,7 +67,7 @@
       slot: slotNumber,
       row,
       col,
-      x: col * CELL_WIDTH_MM,
+      x: SIDE_MARGIN_MM + col * CELL_WIDTH_MM,
       y: row * CELL_HEIGHT_MM,
       width: CELL_WIDTH_MM,
       height: CELL_HEIGHT_MM
@@ -89,7 +91,7 @@
       row,
       col,
       slots,
-      x: col * CELL_WIDTH_MM,
+      x: SIDE_MARGIN_MM + col * CELL_WIDTH_MM,
       y: row * CELL_HEIGHT_MM,
       width: CELL_WIDTH_MM,
       height: CELL_HEIGHT_MM * spanRows
@@ -165,7 +167,7 @@
         row,
         col,
         slots,
-        x: col * CELL_WIDTH_MM,
+        x: SIDE_MARGIN_MM + col * CELL_WIDTH_MM,
         y: row * CELL_HEIGHT_MM,
         width: CELL_WIDTH_MM,
         height: CELL_HEIGHT_MM * spanRows
@@ -452,12 +454,15 @@
 
   function computeCutGuideSegments(spans = []) {
     const segments = [];
-    // Vertical center divider between column 0 and column 1
-    segments.push({ x1: CELL_WIDTH_MM, y1: 0, x2: CELL_WIDTH_MM, y2: PAGE_HEIGHT_MM });
+    // Vertical divider(s) between columns, strictly within printable area
+    for (let col = 1; col < COLS; col++) {
+      const x = SIDE_MARGIN_MM + col * CELL_WIDTH_MM;
+      segments.push({ x1: x, y1: 0, x2: x, y2: PAGE_HEIGHT_MM });
+    }
 
     // For each column, draw horizontal row boundaries unless strictly inside a multi-row span
     for (let col = 0; col < COLS; col++) {
-      const x1 = col * CELL_WIDTH_MM;
+      const x1 = SIDE_MARGIN_MM + col * CELL_WIDTH_MM;
       const x2 = x1 + CELL_WIDTH_MM;
       for (let r = 1; r < ROWS; r++) {
         const covered = spans.some(sp =>
@@ -912,6 +917,8 @@
   return {
     PAGE_WIDTH_MM,
     PAGE_HEIGHT_MM,
+    SIDE_MARGIN_MM,
+    PRINTABLE_WIDTH_MM,
     COLS,
     ROWS,
     SLOT_COUNT,

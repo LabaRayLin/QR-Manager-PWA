@@ -1,40 +1,73 @@
-# SUMMARY — qrlabelfill1：蝦皮寄件單自動裁白並等比例放到最大填滿格子
+# SUMMARY — qrmargin1：貼紙 12 格（A4 2×6）左右各留 25mm 不可用邊界
 
 ## 一、改動檔案一覽
 
 - `sticker-layout.js`：
-  - 新增 `DEFAULT_WHITE_THRESHOLD = 245`（亮度門檻，容忍掃描雜訊與抗鋸齒淺灰）與 `DEFAULT_CROP_MARGIN_RATIO = 0.015`（裁切後在內容外保留約 1.5% 小邊，保護內容與條碼靜區）。
-  - 新增純函式 `detectContentBounds(rgba, width, height, options)`：
-    - 掃描 RGBA 像素並計算合成於白底後的有效亮度，找出非白內容的最小外框（`minX..maxX`, `minY..maxY`）。
-    - 在內容外保守加上約 `1.5%`（`Math.ceil(Math.max(contentWidth, contentHeight) * marginRatio)`，至少 1 px，且夾限於原圖範圍內）的緩衝白邊，不切到邊框或條碼靜區。
-    - 若整頁皆為空白、近白（有效亮度 ≥ 245）或全透明，回傳 `hasContent: false, cropped: false` 並維持原圖尺寸不裁切。
-  - 匯出 `detectContentBounds`、`DEFAULT_WHITE_THRESHOLD`、`DEFAULT_CROP_MARGIN_RATIO`。
+  - 新增常數 `SIDE_MARGIN_MM = 25` 與 `PRINTABLE_WIDTH_MM = PAGE_WIDTH_MM - SIDE_MARGIN_MM * 2`（160 mm），並由常數推導 `CELL_WIDTH_MM = PRINTABLE_WIDTH_MM / COLS`（80 mm），`CELL_HEIGHT_MM = PAGE_HEIGHT_MM / ROWS`（49.5 mm）不變；同步匯出 `SIDE_MARGIN_MM`、`PRINTABLE_WIDTH_MM`。
+  - `getSlotRect`、`getSpanRect`、`checkVerticalSpan` 之 `x` 座標改為 `SIDE_MARGIN_MM + col * CELL_WIDTH_MM`（左欄 `x = 25`、右欄 `x = 105`），所有格子嚴格落於 `x = 25～185 mm`。
+  - `computeCutGuideSegments` 改由常數計算中央垂直線（`x = SIDE_MARGIN_MM + CELL_WIDTH_MM = 105`）與各欄橫向格線（左欄 `25～105 mm`、右欄 `105～185 mm`），確保裁切輔助線完全不進入左右 25 mm 邊界。
 - `sticker.js`：
-  - 新增 `cropCanvasToContent(sourceCanvas)`：於 PDF 頁以原本高解析（`TARGET_PDF_SCALE = 4.2`，約 302 dpi）渲染至 canvas 後，透過 `L.detectContentBounds` 偵測內容外框並做 1:1 像素裁切（不重新縮放、維持條碼與 QR 清晰度）；若偵測不到內容或讀取失敗則自動保留原圖不裁。
-  - `importPdfFiles` 改以裁切後的 `labelCanvas` 儲存於寄件單物件與產生清單縮圖。
-  - `buildShippingCell` 維持使用 `L.fitMediaToBox(src.width, src.height, rect.width, rect.height, { paddingMm: SHIPPING_PADDING_MM })`，因此「縮進 1 格（105 × 49.5 mm）」與「佔直向連續 3 格（105 × 148.5 mm）」皆自動套用：依裁切後比例比較旋轉 90° 與不旋轉哪個放得較大、等比例縮放不變形、並水平垂直置中。
-  - 感謝回函 QR 貼紙（每張一格與多張同格）、名稱顯示、選格 UI、列印設定均未變動。
+  - 對話框說明、寄件單佔格選項（1 格／直向 3 格）與預覽頁列印提醒文字改由 `L.SIDE_MARGIN_MM`、`L.CELL_WIDTH_MM`、`L.CELL_HEIGHT_MM`、`L.COLS`、`L.ROWS`、`L.SLOT_COUNT` 動態產生，移除寫死的舊尺寸 `105 × 49.5 mm`、`105 × 148.5 mm`。
+  - `buildQrCell` 改透過 `L.computePackedCellLayout([item], { cellWidthMm: rect.width, cellHeightMm: rect.height })` 動態取得單張一格的內距、間距與 QR 尺寸（80 mm 格寬下為 `31.9 mm`，不再寫死 `38 mm`），保留充足文字寬度（`35.6 mm`）避免品牌字樣與備註被截斷。
+  - 預覽畫面格線（`buildScreenGridSvg`）與裁切輔助線（`buildCutGuidesSvg`）皆透過 `L.getSlotRect` 與 `L.computeCutGuideSegments` 繪製，不畫進左右 25 mm。
+  - A4 感謝回函（`letter.js`）與信封（`envelope.js`）完全未更動。
+- `sticker.css`：
+  - `.sticker-qr-code` 預設尺寸由 `38mm` 更新為 `31.9mm`（實際列印由 `sticker.js` 依常數計算結果行內設定）；`@page` 維持 `size: A4 portrait; margin: 0;`。
 - `sw.js`：
-  - 快取版本從 `qr-manager-v13` 升至 `qr-manager-v14`。
+  - 快取版本由 `qr-manager-v14` 升至 `qr-manager-v15`。
 - `test-sticker.cjs`：
-  - 更新 `sw.js` 快取版本斷言為 `qr-manager-v14`，並驗證 `sticker.js` 已串接 `L.detectContentBounds`。
-  - 新增第 14 項純 Node 測試，以程式合成之假 A6 寄件單像素資料（不含任何真實資料）驗證：
-    - 含四周白邊、下方約 1/3 空白與淺灰雜訊／抗鋸齒邊緣時的內容外框偵測與 1.5% 靜區小邊保留。
-    - 裁切後偏橫式時於 1 格自動選 0°（不旋轉）、等比例放大、不變形且置中。
-    - 裁切後仍為直式時於 1 格自動旋轉 90° 放大置中，於直向 3 格保持 0° 放大置中。
-    - 全白頁、近白頁、全透明頁不裁切；滿版內容回傳 `cropped: false`；無效輸入拋出 `RangeError`；瀏覽器 `vm` 全域正確暴露 `detectContentBounds`。
+  - 更新 12 格座標驗證（第 1 格 `x=25, y=0`、第 2 格 `x=105, y=0`、第 3 格 `x=25, y=49.5`、第 12 格 `x=105, y=247.5`，每格 `80 × 49.5 mm`，全格落於 `x=25～185 mm`）。
+  - 更新直向 3 格範圍（`80 × 148.5 mm`）、新增裁切輔助線不進入左右 25 mm 邊界驗證、更新同格 1～6 張 QR 尺寸與 `< 18 mm` 警告期望值、驗證 `sticker.js` 不殘留舊尺寸字串、更新 `sw.js` 快取版本斷言為 `qr-manager-v15`、更新寄件單裁白與縮放測試至 80 mm 格寬。
 
 ---
 
-## 二、測試結果
+## 二、新格子尺寸摘要
 
-- `node test-sticker.cjs`：**PASS**（原有 13 項 + 新增第 14 項合成寄件單自動裁白與旋轉／等比例放大／置中測試全數通過）。
-- 語法檢查：`node --check sticker-layout.js && node --check sw.js && node --check test-sticker.cjs && node --check sticker.js`：**PASS**。
+- 紙張：`A4` 直式（`210 × 297 mm`），`@page` 邊界 `0`。
+- 左右不可用邊界：各 `25 mm`（`x = 0～25 mm` 與 `x = 185～210 mm` 完全留白，不畫任何內容、格線或裁切線）。
+- 可用印刷區：`x = 25～185 mm`（寬 `160 mm`），`y = 0～297 mm`。
+- 2 欄 × 6 列共 12 格：每格 **`80 × 49.5 mm`**；左欄 `x = 25 mm`，右欄 `x = 105 mm`；6 列 `y = 0 / 49.5 / 99 / 148.5 / 198 / 247.5 mm` 不變。
+- 直向連續 3 格：**`80 × 148.5 mm`**。
 
 ---
 
-## 三、剩下的疑慮
+## 三、改前（105 × 49.5 mm）vs 改後（80 × 49.5 mm）QR 尺寸與文字變化
 
-1. **無頭瀏覽器與實機列印未執行**：本機未安裝 Playwright，未實際在瀏覽器以 PDF.js 載入真實 PDF 渲染並量測實印成品；核心像素裁切與縮放／旋轉／置中邏輯已由 `sticker-layout.js` 純函式與 `test-sticker.cjs` 合成資料驗證，建議驗收時於瀏覽器實測真實蝦皮寄件單（1 格與直向 3 格）並確認條碼／QR 掃描正常。
-2. **極端髒點／掃描邊框**：目前採單一像素亮度門檻（`effectiveLuma < 245`），對數位產生的蝦皮 PDF 寄件單最保守且不會誤切細框線或字元筆畫；若未來匯入掃描件而在頁面角落出現深色汙點，裁切範圍會保留到該汙點為止（不會切壞內容，只會縮減裁白幅度）。
-3. **直向 3 格若裁切後寬略大於高**：若某張寄件單裁切後呈現略偏橫式（寬 > 高），於直向 3 格（105 × 148.5 mm）會依「旋轉 90° 與不旋轉哪個較大就用哪個」原則自動轉 90° 放到最大並置中；一般含上下條碼與收寄件資訊的直式寄件單裁白後仍以直式居多，會維持不旋轉。
+### 1. 感謝回函 QR 貼紙（單張一格與同格 2～6 張）
+
+| 情況 | 改前（105 mm 寬）排法／QR | 改後（80 mm 寬）排法／QR | QR 變化 | 文字區寬×高（改前 → 改後） | 範例字體（標題／編號） | `< 18 mm` 警告 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 單張一格（1 張） | 1×1 橫排 · **38.0 mm** | 1×1 橫排 · **31.9 mm** | -6.1 mm（-16.1%） | 54.5×42.5 → 35.6×42.5 mm | 12.5pt / 8pt（不變） | 否 |
+| 同格 2 張 | 2×1 直排 · **29.7 mm** | 2×1 直排 · **29.7 mm** | 0 mm（受高度限制） | 48.8×10.8 → 36.3×10.8 mm | 8pt / 7pt（不變） | 否 |
+| 同格 3 張 | 3×1 直排 · **29.7 mm** | 3×1 直排 · **23.8 mm** | -5.9 mm（-19.9%） | 32.1×10.8 → 23.8×16.7 mm | 8pt/6.2pt → 7pt/6.2pt | 否 |
+| 同格 4 張 | 4×1 直排 · **23.6 mm** | 2×2 橫排 · **19.5 mm** | -4.1 mm（-17.4%） | 23.7×16.9 → 15.3×20.0 mm | 7pt/6.2pt → 6pt/5.2pt | 否 |
+| 同格 5 張 | 5×1 直排 · **19.0 mm** | 5×1 直排 · **14.0 mm** | -5.0 mm（-26.3%） | 19.0×21.5 → 14.0×26.5 mm | 6.5pt/5.6pt → 6pt/5.2pt | **改前否 → 改後是** |
+| 同格 6 張 | 3×2 橫排 · **17.4 mm** | 2×3 橫排 · **13.1 mm** | -4.3 mm（-24.7%） | 13.5×20.0 → 21.7×13.2 mm | 6pt/5.2pt → 6.5pt/5.6pt | 改前後皆是 |
+
+- 門檻變化：格子變窄為 80 mm 後，同格 **1～4 張** QR 仍 ≥ `18 mm`（`MIN_RECOMMENDED_QR_MM`）；從 **5 張起** QR 降至 `14.0 mm`（`< 18 mm`），會自動觸發現有黃底提醒「QR 可能太小不好掃，但仍可預覽列印」。
+- 所有 1～12 張情況皆已通過 `test-sticker.cjs` 驗證：所有區塊嚴格落於 `80 × 49.5 mm` 內、彼此不重疊、標題與編號不溢位。
+
+### 2. 蝦皮寄件單（含 1.5 mm 內距，裁白後等比例放到最大並置中）
+
+| 模式 | 範例來源 | 改前繪製尺寸 | 改後繪製尺寸 | 變化說明 |
+| --- | --- | --- | --- | --- |
+| 縮進 1 格 | A6 整頁（105×148） | 轉 90° · 65.5 × 46.5 mm | 轉 90° · 65.5 × 46.5 mm | **不變**（受格高 46.5 mm 限制，未達 77 mm 寬度上限） |
+| 縮進 1 格 | 裁白偏橫（260×258） | 不轉 · 46.9 × 46.5 mm | 不轉 · 46.9 × 46.5 mm | **不變**（受格高 46.5 mm 限制） |
+| 縮進 1 格 | 裁白直式（228×288） | 轉 90° · 58.7 × 46.5 mm | 轉 90° · 58.7 × 46.5 mm | **不變**（受格高 46.5 mm 限制） |
+| 直向連續 3 格 | A6 整頁（105×148） | 不轉 · 102.0 × 143.8 mm（97.1%） | 不轉 · 77.0 × 108.5 mm（73.3%） | 寬度縮窄至 77 mm，等比例線性縮小約 24.5%，垂直置中 |
+| 直向連續 3 格 | 裁白直式（228×288） | 不轉 · 102.0 × 128.8 mm | 不轉 · 77.0 × 97.3 mm | 寬度縮窄至 77 mm，等比例線性縮小約 24.5%，垂直置中 |
+
+---
+
+## 四、測試結果
+
+- `node test-sticker.cjs`：**PASS**（14 項測試全數通過）。
+- `node --check sticker-layout.js && node --check sticker.js && node --check sw.js && node --check test-sticker.cjs`：**PASS**。
+
+---
+
+## 五、剩下的疑慮
+
+1. **實機列印對位**：尚未在實體印表機以實際 12 格 A4 貼紙紙試印；不同印表機可能有 1～2 mm 進紙偏移，建議先印一張草稿確認左右 25 mm 邊界與中央對齊線是否吻合。
+2. **同格 5 張以上 QR 掃描實測**：格寬縮為 80 mm 後，同格 5 張 QR 邊長約 `14.0 mm`、6 張約 `13.1 mm`（已依既有規則顯示 `< 18 mm` 警告）；實務上若貼圖數量 ≥ 5 張，建議改用「每張貼圖一格」或分兩格列印以確保手機好掃。
+3. **直向 3 格寄件單條碼密度**：直向 3 格由 `105 × 148.5 mm` 縮為 `80 × 148.5 mm`（線性縮小約 24.5%），仍比 1 格大上許多，建議驗收時實際掃描超商／蝦皮寄件單條碼確認可正常讀取。

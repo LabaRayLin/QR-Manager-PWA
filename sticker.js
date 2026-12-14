@@ -2,6 +2,8 @@ import * as pdfjs from './vendor/pdfjs/pdf.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/pdf.worker.mjs', import.meta.url).href;
 
 const L = globalThis.StickerLayout;
+const CELL_SIZE_TEXT = `${L.CELL_WIDTH_MM} × ${L.CELL_HEIGHT_MM} mm`;
+const SPAN3_SIZE_TEXT = `${L.CELL_WIDTH_MM} × ${L.CELL_HEIGHT_MM * 3} mm`;
 const SHIPPING_PADDING_MM = 1.5;
 const MAX_PDF_BYTES = 50 * 1024 * 1024;
 const TARGET_PDF_SCALE = 4.2; // ~302 dpi (72pt * 4.2)
@@ -24,7 +26,7 @@ const dialog = document.createElement('dialog');
 dialog.id = 'stickerDialog';
 dialog.innerHTML = `
   <h2>貼紙 12 格排版（A4 2×6）</h2>
-  <p class="sticker-subtitle">A4 直式無外邊界，共 12 格（每格 105 × 49.5 mm）。可將感謝回函 QR 貼紙與蝦皮寄件單排在同一張 A4，未選取的格子留白，方便沿用已用過一半的貼紙紙。</p>
+  <p class="sticker-subtitle">A4 直式、左右各留 ${L.SIDE_MARGIN_MM} mm 不可用邊界，共 ${L.SLOT_COUNT} 格（每格 ${CELL_SIZE_TEXT}）。可將感謝回函 QR 貼紙與蝦皮寄件單排在同一張 A4，未選取的格子留白，方便沿用已用過一半的貼紙紙。</p>
   <div class="sticker-layout">
     <div class="sticker-left">
       <section class="sticker-panel">
@@ -51,8 +53,8 @@ dialog.innerHTML = `
           <button id="stickerClearShipping" type="button" class="secondary">清除寄件單</button>
         </div>
         <div class="sticker-span-options" role="radiogroup" aria-label="寄件單佔格尺寸">
-          <label class="sticker-radio"><input type="radio" name="stickerShippingSpan" value="1" checked><span>縮進 1 格（105 × 49.5 mm，直式自動旋轉 90° 放到最大）</span></label>
-          <label class="sticker-radio"><input type="radio" name="stickerShippingSpan" value="3"><span>佔直向連續 3 格（同一欄上下 3 格，約 105 × 148.5 mm，近原尺寸不旋轉）</span></label>
+          <label class="sticker-radio"><input type="radio" name="stickerShippingSpan" value="1" checked><span>縮進 1 格（${CELL_SIZE_TEXT}，直式自動旋轉 90° 放到最大）</span></label>
+          <label class="sticker-radio"><input type="radio" name="stickerShippingSpan" value="3"><span>佔直向連續 3 格（同一欄上下 3 格，約 ${SPAN3_SIZE_TEXT}，等比例放到最大）</span></label>
         </div>
         <p class="hint">支援多頁 PDF，每頁算一張寄件單；僅在本機瀏覽器轉高解析圖，不上傳、不存入本機儲存。</p>
         <div id="stickerShippingList"></div>
@@ -756,28 +758,38 @@ function buildCutGuidesSvg(doc, placedShippingRects) {
 
 function buildQrCell(doc, assignment) {
   const { rect, item } = assignment;
+  const singleLayout = L.computePackedCellLayout([item], {
+    cellWidthMm: rect.width,
+    cellHeightMm: rect.height
+  });
+  const tile = singleLayout.tiles[0];
+  const qrTextGap = Math.max(0, tile.qrRect.x - (tile.textRect.x + tile.textRect.width));
+
   const cell = doc.createElement('article');
   cell.className = 'sticker-cell sticker-qr-cell';
   cell.dataset.slot = String(assignment.slot);
+  cell.dataset.qrSizeMm = String(singleLayout.qrSizeMm);
   cell.style.left = rect.x + 'mm';
   cell.style.top = rect.y + 'mm';
   cell.style.width = rect.width + 'mm';
   cell.style.height = rect.height + 'mm';
+  cell.style.padding = `${tile.y}mm ${tile.x}mm`;
 
   const inner = doc.createElement('div');
   inner.className = 'sticker-qr-inner';
+  inner.style.gap = `${qrTextGap.toFixed(2)}mm`;
 
   const info = doc.createElement('div');
   info.className = 'sticker-qr-info';
 
   const brand = doc.createElement('div');
   brand.className = 'sticker-qr-brand';
-  brand.textContent = "AINO'S DAD · 謝謝您的支持";
+  brand.textContent = L.PACKED_BRAND_TEXT;
 
-  const titleText = item.name || ('專屬貼圖 ' + item.id);
+  const titleText = tile.title || L.resolveStickerTitle(item);
   const title = doc.createElement('h2');
   title.className = 'sticker-qr-title';
-  title.style.fontSize = L.chooseTitleFontSizePt(titleText) + 'pt';
+  title.style.fontSize = tile.typography.titleFontPt + 'pt';
   title.textContent = titleText;
 
   const meta = doc.createElement('div');
@@ -796,6 +808,8 @@ function buildQrCell(doc, assignment) {
 
   const qrBox = doc.createElement('div');
   qrBox.className = 'sticker-qr-code';
+  qrBox.style.width = singleLayout.qrSizeMm + 'mm';
+  qrBox.style.height = singleLayout.qrSizeMm + 'mm';
   qrBox.innerHTML = svgFor(qrUrl(item));
 
   inner.append(info, qrBox);
@@ -970,7 +984,7 @@ function openPreview() {
     guideLabel.append(guideToggle, doc.createTextNode('印裁切輔助線'));
 
     const reminder = doc.createElement('span');
-    reminder.textContent = '列印設定：A4 直式・縮放 100%・邊界「無」・關閉頁首頁尾・開啟背景圖形。每格 105 × 49.5 mm（2 欄 × 6 列，無外邊界）。';
+    reminder.textContent = `列印設定：A4 直式・縮放 100%・邊界「無」・關閉頁首頁尾・開啟背景圖形。每格 ${CELL_SIZE_TEXT}（${L.COLS} 欄 × ${L.ROWS} 列，左右各留 ${L.SIDE_MARGIN_MM} mm 邊界）。`;
 
     nav.append(printBtn, guideLabel, reminder);
 

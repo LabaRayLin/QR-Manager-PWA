@@ -542,8 +542,8 @@ body.sticker-preview-body {
   text-overflow: ellipsis;
 }
 .sticker-qr-code {
-  width: 38mm;
-  height: 38mm;
+  width: 31.9mm;
+  height: 31.9mm;
   flex-shrink: 0;
   background: #ffffff;
   display: flex;

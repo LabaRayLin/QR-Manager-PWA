@@ -22,36 +22,49 @@ function approx(actual, expected, eps = 1e-6, label = '') {
   vm.runInNewContext(fs.readFileSync(layoutPath, 'utf8'), sandbox, { filename: 'sticker-layout.js' });
   assert.equal(typeof sandbox.StickerLayout, 'object');
   assert.equal(sandbox.StickerLayout.SLOT_COUNT, 12);
+  assert.equal(sandbox.StickerLayout.SIDE_MARGIN_MM, 25);
+  assert.equal(sandbox.StickerLayout.PRINTABLE_WIDTH_MM, 160);
+  assert.equal(sandbox.StickerLayout.CELL_WIDTH_MM, 80);
+  assert.equal(sandbox.StickerLayout.CELL_HEIGHT_MM, 49.5);
   assert.deepEqual({ ...sandbox.StickerLayout.getSlotRect(12) }, L.getSlotRect(12));
 }
 
-// 2. Verify 12-slot A4 (210 x 297mm, 2x6) coordinates
+// 2. Verify 12-slot A4 (210 x 297mm, 25mm left/right margins, 2x6 cells of 80 x 49.5mm) coordinates
 {
+  assert.equal(L.SIDE_MARGIN_MM, 25);
+  assert.equal(L.PRINTABLE_WIDTH_MM, 160);
+  assert.equal(L.CELL_WIDTH_MM, 80);
+  assert.equal(L.CELL_HEIGHT_MM, 49.5);
+
   const s1 = L.getSlotRect(1);
-  assert.equal(s1.x, 0);
+  assert.equal(s1.x, 25);
   assert.equal(s1.y, 0);
-  assert.equal(s1.width, 105);
+  assert.equal(s1.width, 80);
   assert.equal(s1.height, 49.5);
 
   const s2 = L.getSlotRect(2);
   assert.equal(s2.x, 105);
   assert.equal(s2.y, 0);
+  assert.equal(s2.width, 80);
+  assert.equal(s2.height, 49.5);
 
   const s3 = L.getSlotRect(3);
-  assert.equal(s3.x, 0);
+  assert.equal(s3.x, 25);
   assert.equal(s3.y, 49.5);
+  assert.equal(s3.width, 80);
+  assert.equal(s3.height, 49.5);
 
   const s12 = L.getSlotRect(12);
   assert.equal(s12.x, 105);
   assert.equal(s12.y, 247.5);
-  assert.equal(s12.width, 105);
+  assert.equal(s12.width, 80);
   assert.equal(s12.height, 49.5);
 
-  // Full grid coverage without overlaps
+  // Full grid coverage without overlaps, strictly inside x=[25, 185]
   const seen = new Set();
   for (let s = 1; s <= 12; s++) {
     const r = L.getSlotRect(s);
-    assert(r.x >= 0 && r.x + r.width <= L.PAGE_WIDTH_MM);
+    assert(r.x >= L.SIDE_MARGIN_MM && r.x + r.width <= L.PAGE_WIDTH_MM - L.SIDE_MARGIN_MM);
     assert(r.y >= 0 && r.y + r.height <= L.PAGE_HEIGHT_MM);
     seen.add(`${r.x},${r.y}`);
   }
@@ -108,8 +121,8 @@ function approx(actual, expected, eps = 1e-6, label = '') {
 
 // 4. Verify rotation, proportional scaling, and centering (fitMediaToBox)
 {
-  // Portrait shipping label (105x148) into 1-slot (105x49.5): should rotate 90°
-  const fit1 = L.fitMediaToBox(105, 148, 105, 49.5);
+  // Portrait shipping label (105x148) into 1-slot (80x49.5): should rotate 90°
+  const fit1 = L.fitMediaToBox(105, 148, L.CELL_WIDTH_MM, L.CELL_HEIGHT_MM);
   assert.equal(fit1.rotate, true);
   assert.equal(fit1.angle, 90);
   approx(fit1.scaleUnrotated, 49.5 / 148, 1e-6, 'scaleUnrotated');
@@ -117,34 +130,34 @@ function approx(actual, expected, eps = 1e-6, label = '') {
   approx(fit1.scale, 49.5 / 105, 1e-6, 'chosen scale ~47.1%');
   approx(fit1.drawHeight, 49.5, 1e-6, 'drawHeight');
   approx(fit1.drawWidth, 148 * (49.5 / 105), 1e-6, 'drawWidth');
-  approx(fit1.offsetX * 2 + fit1.drawWidth, 105, 1e-6, 'centered X');
+  approx(fit1.offsetX * 2 + fit1.drawWidth, L.CELL_WIDTH_MM, 1e-6, 'centered X');
   approx(fit1.offsetY, 0, 1e-6, 'centered Y');
   approx(fit1.drawWidth / fit1.drawHeight, 148 / 105, 1e-6, 'proportional aspect');
 
-  // Landscape source (148x105) into 1-slot (105x49.5): should NOT rotate
-  const fitLandscape = L.fitMediaToBox(148, 105, 105, 49.5);
+  // Landscape source (148x105) into 1-slot (80x49.5): should NOT rotate
+  const fitLandscape = L.fitMediaToBox(148, 105, L.CELL_WIDTH_MM, L.CELL_HEIGHT_MM);
   assert.equal(fitLandscape.rotate, false);
   assert.equal(fitLandscape.angle, 0);
   approx(fitLandscape.drawHeight, 49.5, 1e-6, 'landscape drawHeight');
-  approx(fitLandscape.offsetX * 2 + fitLandscape.drawWidth, 105, 1e-6, 'landscape centered X');
+  approx(fitLandscape.offsetX * 2 + fitLandscape.drawWidth, L.CELL_WIDTH_MM, 1e-6, 'landscape centered X');
 
-  // Portrait shipping label (105x148) into 3-slot vertical (105x148.5): should NOT rotate
-  const fit3 = L.fitMediaToBox(105, 148, 105, 148.5);
+  // Portrait shipping label (105x148) into 3-slot vertical (80x148.5): should NOT rotate
+  const fit3 = L.fitMediaToBox(105, 148, L.CELL_WIDTH_MM, L.CELL_HEIGHT_MM * 3);
   assert.equal(fit3.rotate, false);
   assert.equal(fit3.angle, 0);
-  approx(fit3.scale, 1, 1e-6, '3-slot scale');
-  approx(fit3.drawWidth, 105, 1e-6, '3-slot drawWidth');
-  approx(fit3.drawHeight, 148, 1e-6, '3-slot drawHeight');
+  approx(fit3.scale, L.CELL_WIDTH_MM / 105, 1e-6, '3-slot scale');
+  approx(fit3.drawWidth, L.CELL_WIDTH_MM, 1e-6, '3-slot drawWidth');
+  approx(fit3.drawHeight, 148 * (L.CELL_WIDTH_MM / 105), 1e-6, '3-slot drawHeight');
   approx(fit3.offsetX, 0, 1e-6, '3-slot offsetX');
-  approx(fit3.offsetY, 0.25, 1e-6, '3-slot offsetY');
+  approx(fit3.offsetY * 2 + fit3.drawHeight, L.CELL_HEIGHT_MM * 3, 1e-6, '3-slot centered Y');
 
   // With paddingMm = 1.5, stays inside margins and remains centered
-  const fitPad = L.fitMediaToBox(297.12, 419.04, 105, 49.5, { paddingMm: 1.5 });
+  const fitPad = L.fitMediaToBox(297.12, 419.04, L.CELL_WIDTH_MM, L.CELL_HEIGHT_MM, { paddingMm: 1.5 });
   assert.equal(fitPad.rotate, true);
   assert(fitPad.offsetX >= 1.5 - 1e-6);
   assert(fitPad.offsetY >= 1.5 - 1e-6);
-  approx(fitPad.offsetX * 2 + fitPad.drawWidth, 105, 1e-6, 'padded centered X');
-  approx(fitPad.offsetY * 2 + fitPad.drawHeight, 49.5, 1e-6, 'padded centered Y');
+  approx(fitPad.offsetX * 2 + fitPad.drawWidth, L.CELL_WIDTH_MM, 1e-6, 'padded centered X');
+  approx(fitPad.offsetY * 2 + fitPad.drawHeight, L.CELL_HEIGHT_MM, 1e-6, 'padded centered Y');
 }
 
 // 5. Verify 3-slot vertical span checks (valid, insufficient rows, cross-column, occupied, auto-pack)
@@ -152,9 +165,9 @@ function approx(actual, expected, eps = 1e-6, label = '') {
   const ok1 = L.checkVerticalSpan(1, 3, []);
   assert.equal(ok1.ok, true);
   assert.deepEqual(ok1.slots, [1, 3, 5]);
-  assert.equal(ok1.rect.x, 0);
+  assert.equal(ok1.rect.x, 25);
   assert.equal(ok1.rect.y, 0);
-  assert.equal(ok1.rect.width, 105);
+  assert.equal(ok1.rect.width, 80);
   assert.equal(ok1.rect.height, 148.5);
 
   const ok8 = L.checkVerticalSpan(8, 3, []);
@@ -162,6 +175,8 @@ function approx(actual, expected, eps = 1e-6, label = '') {
   assert.deepEqual(ok8.slots, [8, 10, 12]);
   assert.equal(ok8.rect.x, 105);
   assert.equal(ok8.rect.y, 148.5);
+  assert.equal(ok8.rect.width, 80);
+  assert.equal(ok8.rect.height, 148.5);
 
   // Bottom rows: slots 9, 10, 11, 12 do not have 3 rows downward
   for (const s of [9, 10, 11, 12]) {
@@ -208,13 +223,26 @@ function approx(actual, expected, eps = 1e-6, label = '') {
   assert.equal(L.findNextAvailableSpan(3, used), null);
 }
 
-// 6. Verify cut guide segments omit interior lines inside 3-slot spans
+// 6. Verify cut guide segments omit interior lines inside 3-slot spans and never enter left/right 25mm margins
 {
+  const minX = L.SIDE_MARGIN_MM;
+  const maxX = L.PAGE_WIDTH_MM - L.SIDE_MARGIN_MM;
   const defaultGuides = L.computeCutGuideSegments([]);
   assert.equal(defaultGuides.length, 11); // 1 vertical + 5*2 horizontal
+  for (const seg of defaultGuides) {
+    assert(seg.x1 >= minX && seg.x1 <= maxX, `guide x1=${seg.x1} must stay inside [${minX}, ${maxX}]`);
+    assert(seg.x2 >= minX && seg.x2 <= maxX, `guide x2=${seg.x2} must stay inside [${minX}, ${maxX}]`);
+  }
+  const verticalGuides = defaultGuides.filter(seg => seg.x1 === seg.x2);
+  assert.equal(verticalGuides.length, 1);
+  assert.equal(verticalGuides[0].x1, L.SIDE_MARGIN_MM + L.CELL_WIDTH_MM); // 105
 
   const withOneSpan = L.computeCutGuideSegments([L.getSpanRect(1, 3)]);
   assert.equal(withOneSpan.length, 9); // omits y=49.5 and y=99 in col 0
+  for (const seg of withOneSpan) {
+    assert(seg.x1 >= minX && seg.x1 <= maxX, `span guide x1=${seg.x1} must stay inside [${minX}, ${maxX}]`);
+    assert(seg.x2 >= minX && seg.x2 <= maxX, `span guide x2=${seg.x2} must stay inside [${minX}, ${maxX}]`);
+  }
 }
 
 // 7. Verify adaptive title sizing shrinks for longer names
@@ -285,7 +313,7 @@ function rectsOverlap(a, b, eps = 1e-6) {
       const t = layout.tiles[i];
       assert.equal(t.item.id, sub[i].id);
       assert(t.width > 0 && t.height > 0, `n=${n} tile ${i} positive size`);
-      assert(rectInside(t, cellBox), `n=${n} tile ${i} must stay inside 105x49.5mm cell`);
+      assert(rectInside(t, cellBox), `n=${n} tile ${i} must stay inside ${L.CELL_WIDTH_MM}x${L.CELL_HEIGHT_MM}mm cell`);
       assert(rectInside(t.qrRect, t), `n=${n} tile ${i} qrRect must stay inside tile`);
       assert(rectInside(t.textRect, t), `n=${n} tile ${i} textRect must stay inside tile`);
       approx(t.qrRect.width, layout.qrSizeMm, 1e-6, `n=${n} tile ${i} qr width`);
@@ -305,32 +333,34 @@ function rectsOverlap(a, b, eps = 1e-6) {
     }
   }
 
-  // Specific arrangement & QR size expectations
-  assert.equal(L.computePackedCellLayout(fakeItems.slice(0, 1)).qrSizeMm, 38);
+  // Specific arrangement & QR size expectations for 80x49.5mm cell
+  assert.equal(L.computePackedCellLayout(fakeItems.slice(0, 1)).qrSizeMm, 31.9);
   const lay2 = L.computePackedCellLayout(fakeItems.slice(0, 2));
   assert.equal(lay2.cols, 2);
   assert.equal(lay2.rows, 1);
   assert(lay2.qrSizeMm >= 28 && lay2.qrTooSmall === false);
 
   const lay3 = L.computePackedCellLayout(fakeItems.slice(0, 3));
-  assert(lay3.qrSizeMm >= 28 && lay3.qrTooSmall === false);
+  assert(lay3.qrSizeMm >= 22 && lay3.qrTooSmall === false);
 
   const lay4 = L.computePackedCellLayout(fakeItems.slice(0, 4));
-  assert(lay4.qrSizeMm >= 22 && lay4.qrTooSmall === false);
+  assert(lay4.qrSizeMm >= 18 && lay4.qrTooSmall === false);
 
+  // 5 and 6 items: QR drops below 18mm threshold in 80mm cell and triggers warning while still valid
   const lay5 = L.computePackedCellLayout(fakeItems.slice(0, 5));
-  assert(lay5.qrSizeMm >= 18 && lay5.qrTooSmall === false);
+  assert(lay5.qrSizeMm < 18, `expected 5-up QR < 18mm in 80mm cell, got ${lay5.qrSizeMm}`);
+  assert.equal(lay5.qrTooSmall, true);
+  assert(lay5.qrWarning.includes('QR 可能太小不好掃'));
 
-  // 6 items: QR drops below 18mm threshold and triggers warning while still valid
   const lay6 = L.computePackedCellLayout(fakeItems.slice(0, 6));
-  assert.equal(lay6.cols, 3);
-  assert.equal(lay6.rows, 2);
-  assert(lay6.qrSizeMm > 15 && lay6.qrSizeMm < 18, `expected 6-up QR between 15 and 18mm, got ${lay6.qrSizeMm}`);
+  assert.equal(lay6.cols, 2);
+  assert.equal(lay6.rows, 3);
+  assert(lay6.qrSizeMm > 12 && lay6.qrSizeMm < 18, `expected 6-up QR between 12 and 18mm, got ${lay6.qrSizeMm}`);
   assert.equal(lay6.qrTooSmall, true);
   assert(lay6.qrWarning.includes('QR 可能太小不好掃'));
 
   // Threshold boundary check via custom minRecommendedQrMm
-  const customThreshold = L.computePackedCellLayout(fakeItems.slice(0, 4), { minRecommendedQrMm: 25 });
+  const customThreshold = L.computePackedCellLayout(fakeItems.slice(0, 4), { minRecommendedQrMm: 21 });
   assert.equal(customThreshold.qrTooSmall, true);
   assert(customThreshold.qrWarning.includes('QR 可能太小不好掃'));
 
@@ -473,10 +503,14 @@ function rectsOverlap(a, b, eps = 1e-6) {
   );
 
   const swJs = fs.readFileSync(path.join(__dirname, 'sw.js'), 'utf8');
-  assert(swJs.includes("qr-manager-v14"), 'sw.js cache version should be qr-manager-v14');
+  assert(swJs.includes("qr-manager-v15"), 'sw.js cache version should be qr-manager-v15');
   assert(
     stickerJs.includes('L.detectContentBounds('),
     'sticker.js should call L.detectContentBounds to trim shipping label whitespace'
+  );
+  assert(
+    !stickerJs.includes('105 × 49.5') && !stickerJs.includes('105 × 148.5'),
+    'sticker.js must not hardcode old 105mm cell dimensions'
   );
 }
 
@@ -609,17 +643,17 @@ function rectsOverlap(a, b, eps = 1e-6) {
     assert.equal(bounds.width, 260);
     assert.equal(bounds.height, 258);
 
-    // Post-crop fit into 1-slot (105 x 49.5 mm, padding 1.5 mm):
+    // Post-crop fit into 1-slot (80 x 49.5 mm, padding 1.5 mm):
     // Since cropped content is slightly landscape (260 x 258), unrotated fits slightly larger than 90° rotated
-    const uncroppedFit = L.fitMediaToBox(W, H, 105, 49.5, { paddingMm: 1.5 });
-    const croppedFit = L.fitMediaToBox(bounds.width, bounds.height, 105, 49.5, { paddingMm: 1.5 });
+    const uncroppedFit = L.fitMediaToBox(W, H, L.CELL_WIDTH_MM, L.CELL_HEIGHT_MM, { paddingMm: 1.5 });
+    const croppedFit = L.fitMediaToBox(bounds.width, bounds.height, L.CELL_WIDTH_MM, L.CELL_HEIGHT_MM, { paddingMm: 1.5 });
     assert.equal(croppedFit.rotate, false);
     assert.equal(croppedFit.angle, 0);
     assert(croppedFit.scale > uncroppedFit.scale * 1.12, 'cropped label should scale up significantly vs uncropped');
     approx(croppedFit.drawWidth / croppedFit.drawHeight, bounds.width / bounds.height, 1e-6, 'no stretching');
     approx(croppedFit.drawHeight, 46.5, 1e-6, 'fills available cell height');
-    approx(croppedFit.offsetX * 2 + croppedFit.drawWidth, 105, 1e-6, 'centered horizontally');
-    approx(croppedFit.offsetY * 2 + croppedFit.drawHeight, 49.5, 1e-6, 'centered vertically');
+    approx(croppedFit.offsetX * 2 + croppedFit.drawWidth, L.CELL_WIDTH_MM, 1e-6, 'centered horizontally');
+    approx(croppedFit.offsetY * 2 + croppedFit.drawHeight, L.CELL_HEIGHT_MM, 1e-6, 'centered vertically');
   }
 
   // 14b. Synthetic A6 label that remains portrait after trimming bottom 1/3 blank & side margins
@@ -635,25 +669,25 @@ function rectsOverlap(a, b, eps = 1e-6) {
     assert.equal(bounds.cropped, true);
     assert(bounds.height > bounds.width, 'cropped label remains portrait');
 
-    // In 1-slot (105 x 49.5 mm): should rotate 90° and scale strictly larger than uncropped
-    const uncroppedFit1 = L.fitMediaToBox(W, H, 105, 49.5, { paddingMm: 1.5 });
-    const croppedFit1 = L.fitMediaToBox(bounds.width, bounds.height, 105, 49.5, { paddingMm: 1.5 });
+    // In 1-slot (80 x 49.5 mm): should rotate 90° and scale strictly larger than uncropped
+    const uncroppedFit1 = L.fitMediaToBox(W, H, L.CELL_WIDTH_MM, L.CELL_HEIGHT_MM, { paddingMm: 1.5 });
+    const croppedFit1 = L.fitMediaToBox(bounds.width, bounds.height, L.CELL_WIDTH_MM, L.CELL_HEIGHT_MM, { paddingMm: 1.5 });
     assert.equal(croppedFit1.rotate, true);
     assert.equal(croppedFit1.angle, 90);
     assert(croppedFit1.scale > uncroppedFit1.scale * 1.25, 'cropped portrait label scales up significantly in 1-slot');
     approx(croppedFit1.drawWidth / croppedFit1.drawHeight, bounds.height / bounds.width, 1e-6, 'rotated proportional aspect');
-    approx(croppedFit1.offsetX * 2 + croppedFit1.drawWidth, 105, 1e-6, '1-slot centered X');
-    approx(croppedFit1.offsetY * 2 + croppedFit1.drawHeight, 49.5, 1e-6, '1-slot centered Y');
+    approx(croppedFit1.offsetX * 2 + croppedFit1.drawWidth, L.CELL_WIDTH_MM, 1e-6, '1-slot centered X');
+    approx(croppedFit1.offsetY * 2 + croppedFit1.drawHeight, L.CELL_HEIGHT_MM, 1e-6, '1-slot centered Y');
 
-    // In 3-slot vertical (105 x 148.5 mm): should stay upright (0°) and scale larger than uncropped
-    const uncroppedFit3 = L.fitMediaToBox(W, H, 105, 148.5, { paddingMm: 1.5 });
-    const croppedFit3 = L.fitMediaToBox(bounds.width, bounds.height, 105, 148.5, { paddingMm: 1.5 });
+    // In 3-slot vertical (80 x 148.5 mm): should stay upright (0°) and scale larger than uncropped
+    const uncroppedFit3 = L.fitMediaToBox(W, H, L.CELL_WIDTH_MM, L.CELL_HEIGHT_MM * 3, { paddingMm: 1.5 });
+    const croppedFit3 = L.fitMediaToBox(bounds.width, bounds.height, L.CELL_WIDTH_MM, L.CELL_HEIGHT_MM * 3, { paddingMm: 1.5 });
     assert.equal(croppedFit3.rotate, false);
     assert.equal(croppedFit3.angle, 0);
     assert(croppedFit3.scale > uncroppedFit3.scale * 1.25, 'cropped portrait label scales up significantly in 3-slot');
     approx(croppedFit3.drawWidth / croppedFit3.drawHeight, bounds.width / bounds.height, 1e-6, '3-slot proportional aspect');
-    approx(croppedFit3.offsetX * 2 + croppedFit3.drawWidth, 105, 1e-6, '3-slot centered X');
-    approx(croppedFit3.offsetY * 2 + croppedFit3.drawHeight, 148.5, 1e-6, '3-slot centered Y');
+    approx(croppedFit3.offsetX * 2 + croppedFit3.drawWidth, L.CELL_WIDTH_MM, 1e-6, '3-slot centered X');
+    approx(croppedFit3.offsetY * 2 + croppedFit3.drawHeight, L.CELL_HEIGHT_MM * 3, 1e-6, '3-slot centered Y');
   }
 
   // 14c. Blank / near-white / fully-transparent pages must NOT be cropped
