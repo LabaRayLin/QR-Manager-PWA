@@ -26,7 +26,7 @@ const dialog = document.createElement('dialog');
 dialog.id = 'stickerDialog';
 dialog.innerHTML = `
   <h2>貼紙 12 格排版（A4 2×6）</h2>
-  <p class="sticker-subtitle">A4 直式、左右各留 ${L.SIDE_MARGIN_MM} mm 不可用邊界，共 ${L.SLOT_COUNT} 格（每格 ${CELL_SIZE_TEXT}）。可將感謝回函 QR 貼紙與蝦皮寄件單排在同一張 A4，未選取的格子留白，方便沿用已用過一半的貼紙紙。</p>
+  <p class="sticker-subtitle">A4 直式、左右各留 ${L.SIDE_MARGIN_MM} mm 不可用邊界，共 ${L.SLOT_COUNT} 格（每格 ${CELL_SIZE_TEXT}；第 1／${L.ROWS} 列上下各內縮 ${L.PRINT_SAFE_EDGE_MM} mm 列印安全邊）。可將感謝回函 QR 貼紙與蝦皮寄件單排在同一張 A4，未選取的格子留白，方便沿用已用過一半的貼紙紙。</p>
   <div class="sticker-layout">
     <div class="sticker-left">
       <section class="sticker-panel">
@@ -758,9 +758,10 @@ function buildCutGuidesSvg(doc, placedShippingRects) {
 
 function buildQrCell(doc, assignment) {
   const { rect, item } = assignment;
+  const safeRect = assignment.contentRect || L.getSafeContentRect(rect);
   const singleLayout = L.computePackedCellLayout([item], {
-    cellWidthMm: rect.width,
-    cellHeightMm: rect.height
+    cellWidthMm: safeRect.width,
+    cellHeightMm: safeRect.height
   });
   const tile = singleLayout.tiles[0];
   const qrTextGap = Math.max(0, tile.qrRect.x - (tile.textRect.x + tile.textRect.width));
@@ -773,7 +774,7 @@ function buildQrCell(doc, assignment) {
   cell.style.top = rect.y + 'mm';
   cell.style.width = rect.width + 'mm';
   cell.style.height = rect.height + 'mm';
-  cell.style.padding = `${tile.y}mm ${tile.x}mm`;
+  cell.style.padding = `${safeRect.insetTop + tile.y}mm ${tile.x}mm ${safeRect.insetBottom + tile.y}mm ${tile.x}mm`;
 
   const inner = doc.createElement('div');
   inner.className = 'sticker-qr-inner';
@@ -819,9 +820,11 @@ function buildQrCell(doc, assignment) {
 
 function buildPackedQrCell(doc, assignment) {
   const { slot, rect, items: packedItems, layout } = assignment;
+  const safeRect = assignment.contentRect || L.getSafeContentRect(rect);
   if (packedItems.length === 1) {
-    return buildQrCell(doc, { slot, rect, item: packedItems[0] });
+    return buildQrCell(doc, { slot, rect, contentRect: safeRect, item: packedItems[0] });
   }
+  const offsetY = safeRect.insetTop;
 
   const cell = doc.createElement('article');
   cell.className = 'sticker-cell sticker-packed-cell';
@@ -837,7 +840,7 @@ function buildPackedQrCell(doc, assignment) {
     const headerEl = doc.createElement('div');
     headerEl.className = 'sticker-packed-header';
     headerEl.style.left = layout.header.x + 'mm';
-    headerEl.style.top = layout.header.y + 'mm';
+    headerEl.style.top = (offsetY + layout.header.y) + 'mm';
     headerEl.style.width = layout.header.width + 'mm';
     headerEl.style.height = layout.header.height + 'mm';
     headerEl.style.fontSize = layout.header.fontSizePt + 'pt';
@@ -849,7 +852,7 @@ function buildPackedQrCell(doc, assignment) {
     const tileEl = doc.createElement('div');
     tileEl.className = 'sticker-packed-tile is-' + layout.arrangement;
     tileEl.style.left = tile.x + 'mm';
-    tileEl.style.top = tile.y + 'mm';
+    tileEl.style.top = (offsetY + tile.y) + 'mm';
     tileEl.style.width = tile.width + 'mm';
     tileEl.style.height = tile.height + 'mm';
 
@@ -890,6 +893,7 @@ function buildPackedQrCell(doc, assignment) {
 }
 
 function buildShippingCell(doc, label, rect) {
+  const safeRect = L.getSafeContentRect(rect);
   const cell = doc.createElement('article');
   cell.className = 'sticker-cell sticker-shipping-cell';
   cell.dataset.slot = String(label.startSlot);
@@ -900,7 +904,7 @@ function buildShippingCell(doc, label, rect) {
   cell.style.height = rect.height + 'mm';
 
   const src = label.canvas;
-  const fit = L.fitMediaToBox(src.width, src.height, rect.width, rect.height, {
+  const fit = L.fitMediaToBox(src.width, src.height, safeRect.width, safeRect.height, {
     paddingMm: SHIPPING_PADDING_MM
   });
 
@@ -925,7 +929,7 @@ function buildShippingCell(doc, label, rect) {
 
   out.dataset.rotated = fit.rotate ? '1' : '0';
   out.style.left = fit.offsetX + 'mm';
-  out.style.top = fit.offsetY + 'mm';
+  out.style.top = (safeRect.insetTop + fit.offsetY) + 'mm';
   out.style.width = fit.drawWidth + 'mm';
   out.style.height = fit.drawHeight + 'mm';
 
@@ -984,7 +988,7 @@ function openPreview() {
     guideLabel.append(guideToggle, doc.createTextNode('印裁切輔助線'));
 
     const reminder = doc.createElement('span');
-    reminder.textContent = `列印設定：A4 直式・縮放 100%・邊界「無」・關閉頁首頁尾・開啟背景圖形。每格 ${CELL_SIZE_TEXT}（${L.COLS} 欄 × ${L.ROWS} 列，左右各留 ${L.SIDE_MARGIN_MM} mm 邊界）。`;
+    reminder.textContent = `列印設定：A4 直式・縮放 100%・邊界「無」・關閉頁首頁尾・開啟背景圖形。每格 ${CELL_SIZE_TEXT}（${L.COLS} 欄 × ${L.ROWS} 列，左右各留 ${L.SIDE_MARGIN_MM} mm 邊界，第 1／${L.ROWS} 列上下各內縮 ${L.PRINT_SAFE_EDGE_MM} mm 安全邊）。`;
 
     nav.append(printBtn, guideLabel, reminder);
 

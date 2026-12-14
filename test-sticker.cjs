@@ -503,10 +503,18 @@ function rectsOverlap(a, b, eps = 1e-6) {
   );
 
   const swJs = fs.readFileSync(path.join(__dirname, 'sw.js'), 'utf8');
-  assert(swJs.includes("qr-manager-v15"), 'sw.js cache version should be qr-manager-v15');
+  assert(swJs.includes("qr-manager-v16"), 'sw.js cache version should be qr-manager-v16');
   assert(
     stickerJs.includes('L.detectContentBounds('),
     'sticker.js should call L.detectContentBounds to trim shipping label whitespace'
+  );
+  assert(
+    stickerJs.includes('L.getSafeContentRect('),
+    'sticker.js should call L.getSafeContentRect for top/bottom row print-safe insets'
+  );
+  assert(
+    stickerJs.includes('L.PRINT_SAFE_EDGE_MM'),
+    'sticker.js should reference L.PRINT_SAFE_EDGE_MM'
   );
   assert(
     !stickerJs.includes('105 × 49.5') && !stickerJs.includes('105 × 148.5'),
@@ -740,4 +748,257 @@ function rectsOverlap(a, b, eps = 1e-6) {
   }
 }
 
-console.log('PASS: sticker-layout 12-slot coordinates, slot assignment, shortage warning, rotation/scaling/centering, 3-slot span validation, cut guides, packed single-cell default & titles (1-12), shipping label content-bounds crop & max fit');
+// 15. Verify PRINT_SAFE_EDGE_MM (5mm) top/bottom row safe content area while keeping grid & cut guides unchanged
+{
+  assert.equal(L.PRINT_SAFE_EDGE_MM, 5);
+
+  // Browser VM global exposes PRINT_SAFE_EDGE_MM and getSafeContentRect
+  const sandbox = { globalThis: null };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync(layoutPath, 'utf8'), sandbox, { filename: 'sticker-layout.js' });
+  assert.equal(sandbox.StickerLayout.PRINT_SAFE_EDGE_MM, 5);
+  assert.equal(typeof sandbox.StickerLayout.getSafeContentRect, 'function');
+
+  // 15a. Single slots: row 1 (slots 1, 2) insets top 5mm; row 6 (slots 11, 12) insets bottom 5mm; rows 2-5 unchanged
+  for (const s of [1, 2]) {
+    const r = L.getSlotRect(s);
+    assert.equal(r.y, 0);
+    assert.equal(r.height, 49.5);
+    const safe = L.getSafeContentRect(r);
+    assert.equal(safe.x, r.x);
+    assert.equal(safe.y, 5);
+    assert.equal(safe.width, 80);
+    approx(safe.height, 44.5, 1e-6, `slot ${s} safe height`);
+    assert.equal(safe.insetTop, 5);
+    assert.equal(safe.insetBottom, 0);
+    approx(safe.y + safe.height, 49.5, 1e-6, `slot ${s} safe bottom`);
+  }
+
+  for (let s = 3; s <= 10; s++) {
+    const r = L.getSlotRect(s);
+    const safe = L.getSafeContentRect(r);
+    assert.equal(safe.x, r.x);
+    assert.equal(safe.y, r.y);
+    assert.equal(safe.width, r.width);
+    assert.equal(safe.height, r.height);
+    assert.equal(safe.insetTop, 0);
+    assert.equal(safe.insetBottom, 0);
+  }
+
+  for (const s of [11, 12]) {
+    const r = L.getSlotRect(s);
+    assert.equal(r.y, 247.5);
+    assert.equal(r.height, 49.5);
+    const safe = L.getSafeContentRect(r);
+    assert.equal(safe.x, r.x);
+    assert.equal(safe.y, 247.5);
+    assert.equal(safe.width, 80);
+    approx(safe.height, 44.5, 1e-6, `slot ${s} safe height`);
+    assert.equal(safe.insetTop, 0);
+    assert.equal(safe.insetBottom, 5);
+    approx(safe.y + safe.height, 292, 1e-6, `slot ${s} safe bottom`);
+  }
+
+  // 15b. Vertical 3-slot spans: top-touching (1, 2), bottom-touching (7, 8), middle (3, 4, 5, 6)
+  for (const startSlot of [1, 2]) {
+    const span = L.getSpanRect(startSlot, 3);
+    assert.equal(span.y, 0);
+    assert.equal(span.height, 148.5);
+    const safe = L.getSafeContentRect(span);
+    assert.equal(safe.y, 5);
+    approx(safe.height, 143.5, 1e-6, `3-slot top start=${startSlot} safe height`);
+    assert.equal(safe.insetTop, 5);
+    assert.equal(safe.insetBottom, 0);
+    approx(safe.y + safe.height, 148.5, 1e-6, `3-slot top start=${startSlot} safe bottom`);
+  }
+
+  for (const startSlot of [3, 4, 5, 6]) {
+    const span = L.getSpanRect(startSlot, 3);
+    const safe = L.getSafeContentRect(span);
+    assert.equal(safe.y, span.y);
+    assert.equal(safe.height, 148.5);
+    assert.equal(safe.insetTop, 0);
+    assert.equal(safe.insetBottom, 0);
+  }
+
+  for (const startSlot of [7, 8]) {
+    const span = L.getSpanRect(startSlot, 3);
+    assert.equal(span.y, 148.5);
+    assert.equal(span.height, 148.5);
+    const safe = L.getSafeContentRect(span);
+    assert.equal(safe.y, 148.5);
+    approx(safe.height, 143.5, 1e-6, `3-slot bottom start=${startSlot} safe height`);
+    assert.equal(safe.insetTop, 0);
+    assert.equal(safe.insetBottom, 5);
+    approx(safe.y + safe.height, 292, 1e-6, `3-slot bottom start=${startSlot} safe bottom`);
+  }
+
+  // Cut guides stay on physical grid boundaries (unaffected by PRINT_SAFE_EDGE_MM)
+  const guides = L.computeCutGuideSegments([]);
+  const vGuide = guides.find(g => g.x1 === g.x2);
+  assert.equal(vGuide.y1, 0);
+  assert.equal(vGuide.y2, L.PAGE_HEIGHT_MM);
+  const hYs = [...new Set(guides.filter(g => g.y1 === g.y2).map(g => g.y1))].sort((a, b) => a - b);
+  assert.deepEqual(hYs, [49.5, 99, 148.5, 198, 247.5]);
+
+  // 15c. Synthetic shipping labels in row 1, middle row, row 6, and 3-slot spans stay inside safe content area
+  const SHIPPING_PAD = 1.5;
+  {
+    // 1-slot portrait label (228 x 288 synthetic cropped)
+    const s1Rect = L.getSlotRect(1);
+    const s1Safe = L.getSafeContentRect(s1Rect);
+    const fit1Top = L.fitMediaToBox(228, 288, s1Safe.width, s1Safe.height, { paddingMm: SHIPPING_PAD });
+    const pageTop1 = s1Rect.y + s1Safe.insetTop + fit1Top.offsetY;
+    const pageBottom1 = pageTop1 + fit1Top.drawHeight;
+    assert.equal(fit1Top.rotate, true);
+    assert(pageTop1 >= 5 + SHIPPING_PAD - 1e-6, `row 1 shipping top ${pageTop1} must be >= 6.5mm`);
+    assert(pageBottom1 <= 49.5 - SHIPPING_PAD + 1e-6, `row 1 shipping bottom ${pageBottom1} must be <= 48mm`);
+    approx(fit1Top.drawWidth / fit1Top.drawHeight, 288 / 228, 1e-6, 'row 1 shipping aspect');
+    approx((pageTop1 + pageBottom1) / 2, (5 + 49.5) / 2, 1e-6, 'row 1 shipping centered in safe area');
+
+    // 1-slot row 6 (slot 12)
+    const s12Rect = L.getSlotRect(12);
+    const s12Safe = L.getSafeContentRect(s12Rect);
+    const fit12 = L.fitMediaToBox(228, 288, s12Safe.width, s12Safe.height, { paddingMm: SHIPPING_PAD });
+    const pageTop12 = s12Rect.y + s12Safe.insetTop + fit12.offsetY;
+    const pageBottom12 = pageTop12 + fit12.drawHeight;
+    assert(pageTop12 >= 247.5 + SHIPPING_PAD - 1e-6, `row 6 shipping top ${pageTop12}`);
+    assert(pageBottom12 <= 292 - SHIPPING_PAD + 1e-6, `row 6 shipping bottom ${pageBottom12} must be <= 290.5mm`);
+    approx((pageTop12 + pageBottom12) / 2, (247.5 + 292) / 2, 1e-6, 'row 6 shipping centered in safe area');
+
+    // Middle row (slot 3) completely unchanged
+    const s3Rect = L.getSlotRect(3);
+    const s3Safe = L.getSafeContentRect(s3Rect);
+    const fit3 = L.fitMediaToBox(228, 288, s3Safe.width, s3Safe.height, { paddingMm: SHIPPING_PAD });
+    approx(fit3.drawHeight, 46.5, 1e-6, 'middle row shipping height unchanged');
+    assert(fit3.scale > fit1Top.scale, 'middle row retains full height scale');
+
+    // 3-slot tall label (70 x 140 synthetic) touching top (slots 1,3,5) and bottom (slots 8,10,12)
+    const spanTop = L.getSpanRect(1, 3);
+    const spanTopSafe = L.getSafeContentRect(spanTop);
+    const fitSpanTop = L.fitMediaToBox(70, 140, spanTopSafe.width, spanTopSafe.height, { paddingMm: SHIPPING_PAD });
+    const spanTopY = spanTop.y + spanTopSafe.insetTop + fitSpanTop.offsetY;
+    const spanTopBottom = spanTopY + fitSpanTop.drawHeight;
+    assert.equal(fitSpanTop.rotate, false);
+    assert(spanTopY >= 5 + SHIPPING_PAD - 1e-6, `3-slot top shipping y=${spanTopY} >= 6.5mm`);
+    assert(spanTopBottom <= 148.5 - SHIPPING_PAD + 1e-6, `3-slot top shipping bottom=${spanTopBottom} <= 147mm`);
+    approx(fitSpanTop.drawWidth / fitSpanTop.drawHeight, 70 / 140, 1e-6, '3-slot top shipping aspect');
+
+    const spanBot = L.getSpanRect(8, 3);
+    const spanBotSafe = L.getSafeContentRect(spanBot);
+    const fitSpanBot = L.fitMediaToBox(70, 140, spanBotSafe.width, spanBotSafe.height, { paddingMm: SHIPPING_PAD });
+    const spanBotY = spanBot.y + spanBotSafe.insetTop + fitSpanBot.offsetY;
+    const spanBotBottom = spanBotY + fitSpanBot.drawHeight;
+    assert(spanBotY >= 148.5 + SHIPPING_PAD - 1e-6, `3-slot bottom shipping y=${spanBotY}`);
+    assert(spanBotBottom <= 292 - SHIPPING_PAD + 1e-6, `3-slot bottom shipping bottom=${spanBotBottom} <= 290.5mm`);
+
+    // Middle 3-slot (slots 3,5,7) unchanged
+    const spanMid = L.getSpanRect(3, 3);
+    const spanMidSafe = L.getSafeContentRect(spanMid);
+    const fitSpanMid = L.fitMediaToBox(70, 140, spanMidSafe.width, spanMidSafe.height, { paddingMm: SHIPPING_PAD });
+    approx(fitSpanMid.drawHeight, 145.5, 1e-6, 'middle 3-slot tall shipping height unchanged');
+  }
+
+  // 15d. Synthetic QR stickers (single & packed 1..12) stay strictly inside safe content area on rows 1 & 6
+  {
+    const PT_TO_MM = 25.4 / 72;
+    const syntheticPool = Array.from({ length: 12 }, (_, i) => ({
+      id: String(i + 1).padStart(3, '0'),
+      name: i === 4 ? '範例超長名稱測試客製化萌寵日常表情包精選完整第一彈' : `範例貼圖 ${String.fromCharCode(65 + i)}`
+    }));
+
+    // One-per-slot assignment includes contentRect matching getSafeContentRect
+    const perSlot = L.assignItemsToSlots([1, 3, 12], syntheticPool.slice(0, 3));
+    assert.equal(perSlot.assignments[0].contentRect.y, 5);
+    approx(perSlot.assignments[0].contentRect.height, 44.5, 1e-6);
+    assert.equal(perSlot.assignments[1].contentRect.y, 49.5);
+    approx(perSlot.assignments[1].contentRect.height, 49.5, 1e-6);
+    assert.equal(perSlot.assignments[2].contentRect.y, 247.5);
+    approx(perSlot.assignments[2].contentRect.height, 44.5, 1e-6);
+
+    // Packed mode across row 1 (slot 1), middle row (slot 3), and row 6 (slot 12)
+    for (const slot of [1, 3, 12]) {
+      for (const n of [1, 2, 3, 4, 5, 6, 8, 12]) {
+        const plan = L.assignAllItemsToSingleSlot([slot], syntheticPool.slice(0, n));
+        assert.equal(plan.ok, true);
+        const asgn = plan.assignments[0];
+        const { rect, contentRect, layout } = asgn;
+        const pageSafeBox = { x: contentRect.x, y: contentRect.y, width: contentRect.width, height: contentRect.height };
+
+        if (slot === 1) {
+          assert.equal(contentRect.y, 5);
+          approx(contentRect.y + contentRect.height, 49.5, 1e-6);
+        } else if (slot === 12) {
+          assert.equal(contentRect.y, 247.5);
+          approx(contentRect.y + contentRect.height, 292, 1e-6);
+        } else {
+          assert.equal(contentRect.y, 49.5);
+          approx(contentRect.y + contentRect.height, 99, 1e-6);
+        }
+
+        if (layout.header) {
+          const pageHeader = {
+            x: rect.x + layout.header.x,
+            y: rect.y + contentRect.insetTop + layout.header.y,
+            width: layout.header.width,
+            height: layout.header.height
+          };
+          assert(rectInside(pageHeader, pageSafeBox), `slot=${slot} n=${n} header inside safe box`);
+        }
+
+        for (let i = 0; i < layout.tiles.length; i++) {
+          const t = layout.tiles[i];
+          const pageTile = {
+            x: rect.x + t.x,
+            y: rect.y + contentRect.insetTop + t.y,
+            width: t.width,
+            height: t.height
+          };
+          const pageQr = {
+            x: rect.x + t.qrRect.x,
+            y: rect.y + contentRect.insetTop + t.qrRect.y,
+            width: t.qrRect.width,
+            height: t.qrRect.height
+          };
+          const pageText = {
+            x: rect.x + t.textRect.x,
+            y: rect.y + contentRect.insetTop + t.textRect.y,
+            width: t.textRect.width,
+            height: t.textRect.height
+          };
+          assert(rectInside(pageTile, pageSafeBox), `slot=${slot} n=${n} tile ${i} inside safe box`);
+          assert(rectInside(pageQr, pageSafeBox), `slot=${slot} n=${n} qr ${i} inside safe box`);
+          assert(rectInside(pageText, pageSafeBox), `slot=${slot} n=${n} text ${i} inside safe box`);
+          assert(!rectsOverlap(pageQr, pageText), `slot=${slot} n=${n} qr & text ${i} non-overlapping`);
+
+          const titleH = t.typography.maxTitleLines * t.typography.titleFontPt * PT_TO_MM * 1.16;
+          const idH = t.typography.idFontPt * PT_TO_MM * 1.15;
+          assert(
+            titleH + 0.4 + idH <= t.textRect.height + 0.05,
+            `slot=${slot} n=${n} tile ${i} typography fits in ${t.textRect.height.toFixed(2)}mm`
+          );
+        }
+      }
+    }
+
+    // 4-item packed cell: >= 18mm in middle row (no warning), < 18mm in row 1 & row 6 (triggers warning)
+    const fourMid = L.assignAllItemsToSingleSlot([3], syntheticPool.slice(0, 4));
+    assert.equal(fourMid.layout.qrSizeMm, 19.5);
+    assert.equal(fourMid.qrTooSmall, false);
+    assert.equal(fourMid.qrWarning, '');
+
+    for (const edgeSlot of [1, 2, 11, 12]) {
+      const fourEdge = L.assignAllItemsToSingleSlot([edgeSlot], syntheticPool.slice(0, 4));
+      assert.equal(fourEdge.ok, true);
+      assert.equal(fourEdge.layout.qrSizeMm, 17.5);
+      assert.equal(fourEdge.qrTooSmall, true);
+      assert(fourEdge.qrWarning.includes('QR 可能太小不好掃'));
+    }
+  }
+
+  // 15e. Invalid inputs to getSafeContentRect
+  assert.throws(() => L.getSafeContentRect(null), TypeError);
+  assert.throws(() => L.getSafeContentRect(L.getSlotRect(1), 60), RangeError);
+}
+
+console.log('PASS: sticker-layout 12-slot coordinates, slot assignment, shortage warning, rotation/scaling/centering, 3-slot span validation, cut guides, packed single-cell default & titles (1-12), shipping label content-bounds crop & max fit, top/bottom row 5mm print-safe edge');

@@ -15,6 +15,7 @@
   const SLOT_COUNT = COLS * ROWS;
   const CELL_WIDTH_MM = PRINTABLE_WIDTH_MM / COLS; // 80
   const CELL_HEIGHT_MM = PAGE_HEIGHT_MM / ROWS; // 49.5
+  const PRINT_SAFE_EDGE_MM = 5;
   const MIN_RECOMMENDED_QR_MM = 18;
   const PACKED_BRAND_TEXT = "AINO'S DAD · 謝謝您的支持";
   const DEFAULT_QR_PACK_MODE = 'all-in-one';
@@ -95,6 +96,35 @@
       y: row * CELL_HEIGHT_MM,
       width: CELL_WIDTH_MM,
       height: CELL_HEIGHT_MM * spanRows
+    };
+  }
+
+  function getSafeContentRect(rect, safeEdgeMm = PRINT_SAFE_EDGE_MM) {
+    if (
+      !rect ||
+      typeof rect.x !== 'number' ||
+      typeof rect.y !== 'number' ||
+      typeof rect.width !== 'number' ||
+      typeof rect.height !== 'number'
+    ) {
+      throw new TypeError('rect 必須包含數值 x、y、width、height');
+    }
+    const safeEdge = typeof safeEdgeMm === 'number' && safeEdgeMm >= 0
+      ? safeEdgeMm
+      : PRINT_SAFE_EDGE_MM;
+    const top = Math.max(rect.y, safeEdge);
+    const bottom = Math.min(rect.y + rect.height, PAGE_HEIGHT_MM - safeEdge);
+    const height = bottom - top;
+    if (!(height > 0)) {
+      throw new RangeError('上下安全邊過大，導致可用內容高度小於或等於 0');
+    }
+    return {
+      x: rect.x,
+      y: top,
+      width: rect.width,
+      height,
+      insetTop: top - rect.y,
+      insetBottom: (rect.y + rect.height) - bottom
     };
   }
 
@@ -236,9 +266,11 @@
     const assignments = [];
     for (let i = 0; i < pairCount; i++) {
       const slot = availableSlots[i];
+      const rect = getSlotRect(slot);
       assignments.push({
         slot,
-        rect: getSlotRect(slot),
+        rect,
+        contentRect: getSafeContentRect(rect),
         item: list[i]
       });
     }
@@ -522,7 +554,8 @@
       const candidateIdPt = Math.max(minTitlePt, Math.min(baseIdFontPt, roundedPt));
       const idLineH = candidateIdPt * PT_TO_MM * 1.2;
       const lineH = roundedPt * PT_TO_MM * 1.18;
-      const availTitleH = Math.max(lineH, safeH - idLineH - blockGap);
+      const rawAvailTitleH = safeH - idLineH - blockGap;
+      const availTitleH = Math.max(lineH, rawAvailTitleH);
       const charW = roundedPt * PT_TO_MM;
       const charsPerLine = Math.max(1, Math.floor(safeW / charW));
       const neededLines = Math.max(1, Math.ceil(weight / charsPerLine));
@@ -530,7 +563,7 @@
       chosenPt = roundedPt;
       chosenIdPt = candidateIdPt;
       chosenMaxLines = maxLines;
-      if (neededLines <= maxLines) {
+      if (rawAvailTitleH + EPS >= lineH && neededLines <= maxLines) {
         break;
       }
     }
@@ -852,9 +885,8 @@
       };
     }
 
-    const layout = computePackedCellLayout(list, options);
-
     if (normalizedSelected.length === 0) {
+      const layout = computePackedCellLayout(list, options);
       return {
         ok: false,
         reason: 'no_slot_selected',
@@ -871,6 +903,13 @@
     }
 
     const targetSlot = normalizedSelected[0];
+    const targetRect = getSlotRect(targetSlot);
+    const contentRect = getSafeContentRect(targetRect, options.safeEdgeMm);
+    const layoutOptions = { ...options };
+    if (typeof layoutOptions.cellWidthMm !== 'number') layoutOptions.cellWidthMm = contentRect.width;
+    if (typeof layoutOptions.cellHeightMm !== 'number') layoutOptions.cellHeightMm = contentRect.height;
+    const layout = computePackedCellLayout(list, layoutOptions);
+
     if (occupiedSet.has(targetSlot)) {
       return {
         ok: false,
@@ -901,7 +940,8 @@
       assignments: [
         {
           slot: targetSlot,
-          rect: getSlotRect(targetSlot),
+          rect: targetRect,
+          contentRect,
           items: list,
           layout
         }
@@ -924,6 +964,7 @@
     SLOT_COUNT,
     CELL_WIDTH_MM,
     CELL_HEIGHT_MM,
+    PRINT_SAFE_EDGE_MM,
     MIN_RECOMMENDED_QR_MM,
     PACKED_BRAND_TEXT,
     DEFAULT_QR_PACK_MODE,
@@ -934,6 +975,7 @@
     getSlotCoords,
     getSlotRect,
     getSpanRect,
+    getSafeContentRect,
     checkVerticalSpan,
     validateVerticalSpanSlots,
     assignItemsToSlots,
