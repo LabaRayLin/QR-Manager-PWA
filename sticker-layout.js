@@ -18,6 +18,8 @@
   const DEFAULT_QR_PACK_MODE = 'all-in-one';
   const PT_TO_MM = 25.4 / 72;
   const EPS = 1e-9;
+  const DEFAULT_WHITE_THRESHOLD = 245;
+  const DEFAULT_CROP_MARGIN_RATIO = 0.015;
 
   function resolveStickerTitle(item) {
     const name = item && typeof item.name === 'string' ? item.name.trim() : '';
@@ -310,6 +312,141 @@
       boxWidth,
       boxHeight,
       paddingMm
+    };
+  }
+
+  function isContentPixel(rgba, offset, whiteThreshold) {
+    const a = rgba[offset + 3];
+    if (a === 0) return false;
+    const r = rgba[offset];
+    const g = rgba[offset + 1];
+    const b = rgba[offset + 2];
+    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    const effectiveLuma = a === 255 ? luma : 255 - ((255 - luma) * a) / 255;
+    return effectiveLuma < whiteThreshold;
+  }
+
+  function detectContentBounds(rgba, width, height, options = {}) {
+    const w = Math.floor(Number(width));
+    const h = Math.floor(Number(height));
+    if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0) {
+      throw new RangeError('影像寬高必須為大於 0 的整數');
+    }
+    if (!rgba || typeof rgba.length !== 'number' || rgba.length < w * h * 4) {
+      throw new RangeError('像素資料長度不足');
+    }
+
+    const whiteThreshold =
+      typeof options.whiteThreshold === 'number' &&
+      options.whiteThreshold >= 0 &&
+      options.whiteThreshold <= 255
+        ? options.whiteThreshold
+        : DEFAULT_WHITE_THRESHOLD;
+    const marginRatio =
+      typeof options.marginRatio === 'number' && options.marginRatio >= 0
+        ? options.marginRatio
+        : DEFAULT_CROP_MARGIN_RATIO;
+    const minMarginPx =
+      typeof options.minMarginPx === 'number' && options.minMarginPx >= 0
+        ? Math.floor(options.minMarginPx)
+        : (marginRatio > 0 ? 1 : 0);
+
+    const rowStride = w * 4;
+
+    let minY = -1;
+    for (let y = 0; y < h; y++) {
+      const rowStart = y * rowStride;
+      for (let x = 0; x < w; x++) {
+        if (isContentPixel(rgba, rowStart + x * 4, whiteThreshold)) {
+          minY = y;
+          break;
+        }
+      }
+      if (minY !== -1) break;
+    }
+
+    if (minY === -1) {
+      return {
+        hasContent: false,
+        cropped: false,
+        x: 0,
+        y: 0,
+        width: w,
+        height: h,
+        contentX: 0,
+        contentY: 0,
+        contentWidth: 0,
+        contentHeight: 0,
+        sourceWidth: w,
+        sourceHeight: h
+      };
+    }
+
+    let maxY = minY;
+    for (let y = h - 1; y > minY; y--) {
+      const rowStart = y * rowStride;
+      let found = false;
+      for (let x = 0; x < w; x++) {
+        if (isContentPixel(rgba, rowStart + x * 4, whiteThreshold)) {
+          maxY = y;
+          found = true;
+          break;
+        }
+      }
+      if (found) break;
+    }
+
+    let minX = w - 1;
+    for (let y = minY; y <= maxY; y++) {
+      const rowStart = y * rowStride;
+      for (let x = 0; x < minX; x++) {
+        if (isContentPixel(rgba, rowStart + x * 4, whiteThreshold)) {
+          minX = x;
+          break;
+        }
+      }
+      if (minX === 0) break;
+    }
+
+    let maxX = minX;
+    for (let y = minY; y <= maxY; y++) {
+      const rowStart = y * rowStride;
+      for (let x = w - 1; x > maxX; x--) {
+        if (isContentPixel(rgba, rowStart + x * 4, whiteThreshold)) {
+          maxX = x;
+          break;
+        }
+      }
+      if (maxX === w - 1) break;
+    }
+
+    const contentWidth = maxX - minX + 1;
+    const contentHeight = maxY - minY + 1;
+    const padPx = marginRatio > 0
+      ? Math.max(minMarginPx, Math.ceil(Math.max(contentWidth, contentHeight) * marginRatio))
+      : minMarginPx;
+
+    const cropX = Math.max(0, minX - padPx);
+    const cropY = Math.max(0, minY - padPx);
+    const cropRight = Math.min(w, maxX + 1 + padPx);
+    const cropBottom = Math.min(h, maxY + 1 + padPx);
+    const cropWidth = cropRight - cropX;
+    const cropHeight = cropBottom - cropY;
+    const cropped = cropX > 0 || cropY > 0 || cropWidth < w || cropHeight < h;
+
+    return {
+      hasContent: true,
+      cropped,
+      x: cropX,
+      y: cropY,
+      width: cropWidth,
+      height: cropHeight,
+      contentX: minX,
+      contentY: minY,
+      contentWidth,
+      contentHeight,
+      sourceWidth: w,
+      sourceHeight: h
     };
   }
 
@@ -783,6 +920,8 @@
     MIN_RECOMMENDED_QR_MM,
     PACKED_BRAND_TEXT,
     DEFAULT_QR_PACK_MODE,
+    DEFAULT_WHITE_THRESHOLD,
+    DEFAULT_CROP_MARGIN_RATIO,
     resolveStickerTitle,
     getAutoSelectSlotCount,
     getSlotCoords,
@@ -795,6 +934,7 @@
     computePackedCellLayout,
     findNextAvailableSpan,
     fitMediaToBox,
+    detectContentBounds,
     computeCutGuideSegments,
     chooseTitleFontSizePt,
     choosePackedTypography

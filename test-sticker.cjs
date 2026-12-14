@@ -473,7 +473,11 @@ function rectsOverlap(a, b, eps = 1e-6) {
   );
 
   const swJs = fs.readFileSync(path.join(__dirname, 'sw.js'), 'utf8');
-  assert(swJs.includes("qr-manager-v13"), 'sw.js cache version should be qr-manager-v13');
+  assert(swJs.includes("qr-manager-v14"), 'sw.js cache version should be qr-manager-v14');
+  assert(
+    stickerJs.includes('L.detectContentBounds('),
+    'sticker.js should call L.detectContentBounds to trim shipping label whitespace'
+  );
 }
 
 // 13. Verify packed mode outputs every sticker name (1..12 items), fallback naming, and non-overlapping typography fit
@@ -540,4 +544,166 @@ function rectsOverlap(a, b, eps = 1e-6) {
   }
 }
 
-console.log('PASS: sticker-layout 12-slot coordinates, slot assignment, shortage warning, rotation/scaling/centering, 3-slot span validation, cut guides, packed single-cell default & titles (1-12)');
+// 14. Verify synthetic shipping label whitespace trimming (detectContentBounds) and post-crop max fit/rotation/centering
+{
+  function makeRgbaBuffer(width, height, fill = [255, 255, 255, 255]) {
+    const buf = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < buf.length; i += 4) {
+      buf[i] = fill[0];
+      buf[i + 1] = fill[1];
+      buf[i + 2] = fill[2];
+      buf[i + 3] = fill[3];
+    }
+    return buf;
+  }
+
+  function fillRect(buf, width, x0, y0, w, h, rgba = [20, 20, 20, 255]) {
+    for (let y = y0; y < y0 + h; y++) {
+      for (let x = x0; x < x0 + w; x++) {
+        const idx = (y * width + x) * 4;
+        buf[idx] = rgba[0];
+        buf[idx + 1] = rgba[1];
+        buf[idx + 2] = rgba[2];
+        buf[idx + 3] = rgba[3];
+      }
+    }
+  }
+
+  // 14a. Synthetic A6 shipping label (300 x 424 px, ~297.12 x 419.04 pt) with 4-sided white margins + ~1/3 blank bottom
+  // Content box: x=24..275 (w=252), y=20..269 (h=250) -> slightly wider than tall after trimming bottom 1/3 blank
+  {
+    const W = 300;
+    const H = 424;
+    const buf = makeRgbaBuffer(W, H);
+    // Faint scan noise / anti-aliasing speckles in whitespace (luma >= 245, must be ignored)
+    fillRect(buf, W, 4, 4, 10, 10, [248, 248, 248, 255]);
+    fillRect(buf, W, 280, 380, 14, 20, [252, 250, 248, 255]);
+    fillRect(buf, W, 10, 400, 12, 12, [0, 0, 0, 5]); // faint alpha fringe (effective luma ~250)
+
+    // Synthetic label border, fake barcode stripes, fake QR square, and fake text rows
+    fillRect(buf, W, 24, 20, 252, 2, [30, 30, 30, 255]);    // top border
+    fillRect(buf, W, 24, 268, 252, 2, [30, 30, 30, 255]);   // bottom border of content
+    fillRect(buf, W, 24, 20, 2, 250, [30, 30, 30, 255]);    // left border
+    fillRect(buf, W, 274, 20, 2, 250, [30, 30, 30, 255]);   // right border
+    fillRect(buf, W, 40, 45, 140, 28, [0, 0, 0, 255]);      // fake barcode block
+    fillRect(buf, W, 200, 180, 56, 56, [0, 0, 0, 255]);     // fake QR block
+    fillRect(buf, W, 40, 110, 120, 14, [60, 60, 60, 255]);  // fake name/order row
+
+    const bounds = L.detectContentBounds(buf, W, H);
+    assert.equal(bounds.hasContent, true);
+    assert.equal(bounds.cropped, true);
+    assert.equal(bounds.contentX, 24);
+    assert.equal(bounds.contentY, 20);
+    assert.equal(bounds.contentWidth, 252);
+    assert.equal(bounds.contentHeight, 250);
+
+    // Conservative quiet-zone margin preserved around content without exceeding image bounds
+    assert(bounds.x < bounds.contentX, 'left quiet-zone margin preserved');
+    assert(bounds.y < bounds.contentY, 'top quiet-zone margin preserved');
+    assert(bounds.x + bounds.width > bounds.contentX + bounds.contentWidth, 'right quiet-zone margin preserved');
+    assert(bounds.y + bounds.height > bounds.contentY + bounds.contentHeight, 'bottom quiet-zone margin preserved');
+    assert(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= W && bounds.y + bounds.height <= H);
+    // Margin should be small (~1.5% of max dim = ceil(252*0.015)=4 px)
+    assert.equal(bounds.contentX - bounds.x, 4);
+    assert.equal(bounds.contentY - bounds.y, 4);
+    assert.equal(bounds.width, 260);
+    assert.equal(bounds.height, 258);
+
+    // Post-crop fit into 1-slot (105 x 49.5 mm, padding 1.5 mm):
+    // Since cropped content is slightly landscape (260 x 258), unrotated fits slightly larger than 90° rotated
+    const uncroppedFit = L.fitMediaToBox(W, H, 105, 49.5, { paddingMm: 1.5 });
+    const croppedFit = L.fitMediaToBox(bounds.width, bounds.height, 105, 49.5, { paddingMm: 1.5 });
+    assert.equal(croppedFit.rotate, false);
+    assert.equal(croppedFit.angle, 0);
+    assert(croppedFit.scale > uncroppedFit.scale * 1.12, 'cropped label should scale up significantly vs uncropped');
+    approx(croppedFit.drawWidth / croppedFit.drawHeight, bounds.width / bounds.height, 1e-6, 'no stretching');
+    approx(croppedFit.drawHeight, 46.5, 1e-6, 'fills available cell height');
+    approx(croppedFit.offsetX * 2 + croppedFit.drawWidth, 105, 1e-6, 'centered horizontally');
+    approx(croppedFit.offsetY * 2 + croppedFit.drawHeight, 49.5, 1e-6, 'centered vertically');
+  }
+
+  // 14b. Synthetic A6 label that remains portrait after trimming bottom 1/3 blank & side margins
+  // Content box: x=40..259 (w=220), y=20..299 (h=280) -> still portrait (220 < 280)
+  {
+    const W = 300;
+    const H = 424;
+    const buf = makeRgbaBuffer(W, H);
+    fillRect(buf, W, 40, 20, 220, 280, [15, 15, 15, 255]);
+
+    const bounds = L.detectContentBounds(buf, W, H);
+    assert.equal(bounds.hasContent, true);
+    assert.equal(bounds.cropped, true);
+    assert(bounds.height > bounds.width, 'cropped label remains portrait');
+
+    // In 1-slot (105 x 49.5 mm): should rotate 90° and scale strictly larger than uncropped
+    const uncroppedFit1 = L.fitMediaToBox(W, H, 105, 49.5, { paddingMm: 1.5 });
+    const croppedFit1 = L.fitMediaToBox(bounds.width, bounds.height, 105, 49.5, { paddingMm: 1.5 });
+    assert.equal(croppedFit1.rotate, true);
+    assert.equal(croppedFit1.angle, 90);
+    assert(croppedFit1.scale > uncroppedFit1.scale * 1.25, 'cropped portrait label scales up significantly in 1-slot');
+    approx(croppedFit1.drawWidth / croppedFit1.drawHeight, bounds.height / bounds.width, 1e-6, 'rotated proportional aspect');
+    approx(croppedFit1.offsetX * 2 + croppedFit1.drawWidth, 105, 1e-6, '1-slot centered X');
+    approx(croppedFit1.offsetY * 2 + croppedFit1.drawHeight, 49.5, 1e-6, '1-slot centered Y');
+
+    // In 3-slot vertical (105 x 148.5 mm): should stay upright (0°) and scale larger than uncropped
+    const uncroppedFit3 = L.fitMediaToBox(W, H, 105, 148.5, { paddingMm: 1.5 });
+    const croppedFit3 = L.fitMediaToBox(bounds.width, bounds.height, 105, 148.5, { paddingMm: 1.5 });
+    assert.equal(croppedFit3.rotate, false);
+    assert.equal(croppedFit3.angle, 0);
+    assert(croppedFit3.scale > uncroppedFit3.scale * 1.25, 'cropped portrait label scales up significantly in 3-slot');
+    approx(croppedFit3.drawWidth / croppedFit3.drawHeight, bounds.width / bounds.height, 1e-6, '3-slot proportional aspect');
+    approx(croppedFit3.offsetX * 2 + croppedFit3.drawWidth, 105, 1e-6, '3-slot centered X');
+    approx(croppedFit3.offsetY * 2 + croppedFit3.drawHeight, 148.5, 1e-6, '3-slot centered Y');
+  }
+
+  // 14c. Blank / near-white / fully-transparent pages must NOT be cropped
+  {
+    const whitePage = makeRgbaBuffer(200, 280, [255, 255, 255, 255]);
+    const b1 = L.detectContentBounds(whitePage, 200, 280);
+    assert.equal(b1.hasContent, false);
+    assert.equal(b1.cropped, false);
+    assert.equal(b1.x, 0);
+    assert.equal(b1.y, 0);
+    assert.equal(b1.width, 200);
+    assert.equal(b1.height, 280);
+
+    const nearWhitePage = makeRgbaBuffer(120, 160, [246, 246, 246, 255]);
+    const b2 = L.detectContentBounds(nearWhitePage, 120, 160);
+    assert.equal(b2.hasContent, false);
+    assert.equal(b2.cropped, false);
+    assert.equal(b2.width, 120);
+    assert.equal(b2.height, 160);
+
+    const transparentPage = makeRgbaBuffer(80, 100, [0, 0, 0, 0]);
+    const b3 = L.detectContentBounds(transparentPage, 80, 100);
+    assert.equal(b3.hasContent, false);
+    assert.equal(b3.cropped, false);
+    assert.equal(b3.width, 80);
+    assert.equal(b3.height, 100);
+  }
+
+  // 14d. Full-bleed content (touches all 4 edges) -> hasContent=true, cropped=false
+  {
+    const fullBleed = makeRgbaBuffer(100, 120, [50, 50, 50, 255]);
+    const b = L.detectContentBounds(fullBleed, 100, 120);
+    assert.equal(b.hasContent, true);
+    assert.equal(b.cropped, false);
+    assert.equal(b.x, 0);
+    assert.equal(b.y, 0);
+    assert.equal(b.width, 100);
+    assert.equal(b.height, 120);
+  }
+
+  // 14e. Invalid inputs throw RangeError & VM global exposes detectContentBounds
+  {
+    assert.throws(() => L.detectContentBounds(new Uint8ClampedArray(16), 0, 4), RangeError);
+    assert.throws(() => L.detectContentBounds(new Uint8ClampedArray(4), 4, 4), RangeError);
+
+    const sandbox = { globalThis: null };
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(fs.readFileSync(layoutPath, 'utf8'), sandbox, { filename: 'sticker-layout.js' });
+    assert.equal(typeof sandbox.StickerLayout.detectContentBounds, 'function');
+  }
+}
+
+console.log('PASS: sticker-layout 12-slot coordinates, slot assignment, shortage warning, rotation/scaling/centering, 3-slot span validation, cut guides, packed single-cell default & titles (1-12), shipping label content-bounds crop & max fit');

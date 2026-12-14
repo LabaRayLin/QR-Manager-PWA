@@ -576,6 +576,32 @@ function autoPlaceShippingLabels() {
   renderAll();
 }
 
+function cropCanvasToContent(sourceCanvas) {
+  try {
+    const ctx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return { canvas: sourceCanvas, bounds: null };
+    const imageData = ctx.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height);
+    const bounds = L.detectContentBounds(imageData.data, sourceCanvas.width, sourceCanvas.height);
+    if (!bounds.hasContent || !bounds.cropped) {
+      return { canvas: sourceCanvas, bounds };
+    }
+    const cropped = document.createElement('canvas');
+    cropped.width = bounds.width;
+    cropped.height = bounds.height;
+    const cctx = cropped.getContext('2d');
+    cctx.fillStyle = '#ffffff';
+    cctx.fillRect(0, 0, cropped.width, cropped.height);
+    cctx.drawImage(
+      sourceCanvas,
+      bounds.x, bounds.y, bounds.width, bounds.height,
+      0, 0, bounds.width, bounds.height
+    );
+    return { canvas: cropped, bounds };
+  } catch {
+    return { canvas: sourceCanvas, bounds: null };
+  }
+}
+
 async function importPdfFiles(fileList) {
   const files = Array.from(fileList || []);
   if (!files.length) return;
@@ -613,19 +639,21 @@ async function importPdfFiles(fileList) {
           const canvas = document.createElement('canvas');
           canvas.width = Math.max(1, Math.ceil(viewport.width));
           canvas.height = Math.max(1, Math.ceil(viewport.height));
-          const ctx = canvas.getContext('2d');
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           await page.render({ canvasContext: ctx, viewport }).promise;
 
-          const thumbScale = Math.min(1, 110 / Math.max(canvas.width, canvas.height));
+          const { canvas: labelCanvas } = cropCanvasToContent(canvas);
+
+          const thumbScale = Math.min(1, 110 / Math.max(labelCanvas.width, labelCanvas.height));
           const thumb = document.createElement('canvas');
-          thumb.width = Math.max(1, Math.round(canvas.width * thumbScale));
-          thumb.height = Math.max(1, Math.round(canvas.height * thumbScale));
+          thumb.width = Math.max(1, Math.round(labelCanvas.width * thumbScale));
+          thumb.height = Math.max(1, Math.round(labelCanvas.height * thumbScale));
           const tctx = thumb.getContext('2d');
           tctx.fillStyle = '#ffffff';
           tctx.fillRect(0, 0, thumb.width, thumb.height);
-          tctx.drawImage(canvas, 0, 0, thumb.width, thumb.height);
+          tctx.drawImage(labelCanvas, 0, 0, thumb.width, thumb.height);
 
           const uid = nextLabelUid++;
           if (firstNewUid === null) firstNewUid = uid;
@@ -641,7 +669,7 @@ async function importPdfFiles(fileList) {
             labelTitle,
             srcWidthPt: base.width,
             srcHeightPt: base.height,
-            canvas,
+            canvas: labelCanvas,
             thumbUrl: thumb.toDataURL('image/png'),
             spanRows: defaultShippingSpan,
             startSlot: null,
