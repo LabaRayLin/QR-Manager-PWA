@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "794f874e-7229-450b-a5b8-1e4c9d894a21",
+  "revision": "30d6e564-94c6-4a02-85e2-b7efee2f9af6",
   "items": [
     {
       "id": "001",
@@ -120,6 +120,12 @@
       "id": "020",
       "name": "Tina 4",
       "url": "https://line.me/S/sticker/38693713",
+      "enabled": true
+    },
+    {
+      "id": "021",
+      "name": "雙胞胎兄弟 萌寶日常動態篇",
+      "url": "https://line.me/S/sticker/38792103",
       "enabled": true
     }
   ]
