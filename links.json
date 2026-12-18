@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "30d6e564-94c6-4a02-85e2-b7efee2f9af6",
+  "revision": "4ddbebed-31b7-429d-a60f-0f88ffb1a516",
   "items": [
     {
       "id": "001",
@@ -126,6 +126,24 @@
       "id": "021",
       "name": "雙胞胎兄弟 萌寶日常動態篇",
       "url": "https://line.me/S/sticker/38792103",
+      "enabled": true
+    },
+    {
+      "id": "022",
+      "name": "阿凱複製人",
+      "url": "https://line.me/S/sticker/38824614",
+      "enabled": true
+    },
+    {
+      "id": "023",
+      "name": "女孩的日常問候語 2",
+      "url": "https://line.me/S/sticker/38824597",
+      "enabled": true
+    },
+    {
+      "id": "024",
+      "name": "嫙寶日常 2",
+      "url": "https://line.me/S/sticker/38820638",
       "enabled": true
     }
   ]
