@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "4ddbebed-31b7-429d-a60f-0f88ffb1a516",
+  "revision": "6de1381e-276a-456d-aeeb-05a45bdabf18",
   "items": [
     {
       "id": "001",
@@ -144,6 +144,12 @@
       "id": "024",
       "name": "嫙寶日常 2",
       "url": "https://line.me/S/sticker/38820638",
+      "enabled": true
+    },
+    {
+      "id": "025",
+      "name": "莊奶茶 日常篇_動態",
+      "url": "https://line.me/S/sticker/38672156",
       "enabled": true
     }
   ]
