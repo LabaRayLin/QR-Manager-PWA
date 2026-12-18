@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "6de1381e-276a-456d-aeeb-05a45bdabf18",
+  "revision": "b606b103-b501-45cb-8353-cdfe843cdcdf",
   "items": [
     {
       "id": "001",
@@ -150,6 +150,18 @@
       "id": "025",
       "name": "莊奶茶 日常篇_動態",
       "url": "https://line.me/S/sticker/38672156",
+      "enabled": true
+    },
+    {
+      "id": "026",
+      "name": "老大頌頌",
+      "url": "https://line.me/S/sticker/38844646",
+      "enabled": true
+    },
+    {
+      "id": "027",
+      "name": "雙下巴女孩 2",
+      "url": "https://line.me/S/sticker/38844642",
       "enabled": true
     }
   ]
