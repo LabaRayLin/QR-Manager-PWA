@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "b606b103-b501-45cb-8353-cdfe843cdcdf",
+  "revision": "d66976e4-186c-4864-85a4-7c4cd4d5b30c",
   "items": [
     {
       "id": "001",
@@ -162,6 +162,42 @@
       "id": "027",
       "name": "雙下巴女孩 2",
       "url": "https://line.me/S/sticker/38844642",
+      "enabled": true
+    },
+    {
+      "id": "028",
+      "name": "高級流浪犬的日常",
+      "url": "https://line.me/S/sticker/38877411",
+      "enabled": true
+    },
+    {
+      "id": "029",
+      "name": "胡搞瞎搞的歐罵罵",
+      "url": "https://line.me/S/sticker/38878801",
+      "enabled": true
+    },
+    {
+      "id": "030",
+      "name": "實用日常對話 趣味表情包 2",
+      "url": "https://line.me/S/sticker/38878795",
+      "enabled": true
+    },
+    {
+      "id": "031",
+      "name": "Q版醫師日常",
+      "url": "https://line.me/S/sticker/38899433",
+      "enabled": true
+    },
+    {
+      "id": "032",
+      "name": "情侶日常 3",
+      "url": "",
+      "enabled": true
+    },
+    {
+      "id": "033",
+      "name": "卉婷的日常",
+      "url": "",
       "enabled": true
     }
   ]
