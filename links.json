@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "d66976e4-186c-4864-85a4-7c4cd4d5b30c",
+  "revision": "506b31b4-7501-4abd-a043-86d71e172845",
   "items": [
     {
       "id": "001",
@@ -191,13 +191,13 @@
     {
       "id": "032",
       "name": "情侶日常 3",
-      "url": "",
+      "url": "https://line.me/S/sticker/38919722",
       "enabled": true
     },
     {
       "id": "033",
       "name": "卉婷的日常",
-      "url": "",
+      "url": "https://line.me/S/sticker/38918227",
       "enabled": true
     }
   ]
