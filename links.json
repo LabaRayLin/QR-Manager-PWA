@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "506b31b4-7501-4abd-a043-86d71e172845",
+  "revision": "da589490-fea0-4b04-88a4-2a32a1919af3",
   "items": [
     {
       "id": "001",
@@ -198,6 +198,18 @@
       "id": "033",
       "name": "卉婷的日常",
       "url": "https://line.me/S/sticker/38918227",
+      "enabled": true
+    },
+    {
+      "id": "034",
+      "name": "萌寶的日常 2",
+      "url": "https://line.me/S/sticker/38993159",
+      "enabled": true
+    },
+    {
+      "id": "035",
+      "name": "小乖的日常 2",
+      "url": "https://line.me/S/sticker/38968096",
       "enabled": true
     }
   ]
