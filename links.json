@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "76fa6351-6afe-49eb-bcf9-dbbfcf1ccbc4",
+  "revision": "a7309b30-cbbf-49a5-b049-235d1796ce63",
   "items": [
     {
       "id": "001",
@@ -216,6 +216,12 @@
       "id": "036",
       "name": "ESUT附小小羊同學",
       "url": "https://line.me/S/sticker/50546044",
+      "enabled": true
+    },
+    {
+      "id": "037",
+      "name": "親愛媽媽的日常",
+      "url": "https://line.me/S/sticker/50551641",
       "enabled": true
     }
   ]
