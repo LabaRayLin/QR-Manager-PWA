@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "a7309b30-cbbf-49a5-b049-235d1796ce63",
+  "revision": "7ed5c834-7774-4c13-b85a-1d379ca731e8",
   "items": [
     {
       "id": "001",
@@ -222,6 +222,12 @@
       "id": "037",
       "name": "親愛媽媽的日常",
       "url": "https://line.me/S/sticker/50551641",
+      "enabled": true
+    },
+    {
+      "id": "038",
+      "name": "我的寶貝精靈",
+      "url": "https://line.me/S/sticker/50596785",
       "enabled": true
     }
   ]
