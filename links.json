@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "c4a3ae94-c7e0-45af-9dfc-ea274fa49f2c",
+  "revision": "300343f9-39b7-4ae0-b627-20665172c1c3",
   "items": [
     {
       "id": "001",
@@ -215,31 +215,31 @@
     {
       "id": "036",
       "name": "ESUT附小小羊同學",
-      "url": "https://line.me/S/sticker/50546044",
+      "url": "https://line.me/S/sticker/39032287",
       "enabled": true
     },
     {
       "id": "037",
       "name": "親愛媽媽的日常",
-      "url": "https://line.me/S/sticker/50551641",
+      "url": "https://line.me/S/sticker/39049214",
       "enabled": true
     },
     {
       "id": "038",
       "name": "我的寶貝精靈",
-      "url": "https://line.me/S/sticker/50596785",
+      "url": "https://line.me/S/sticker/39063520",
       "enabled": true
     },
     {
       "id": "039",
       "name": "牛奶的貼貼",
-      "url": "https://line.me/S/sticker/50642522",
+      "url": "https://line.me/S/sticker/39074809",
       "enabled": true
     },
     {
       "id": "040",
       "name": "小乖+NICO",
-      "url": "https://line.me/S/sticker/50653554",
+      "url": "https://line.me/S/sticker/39075027",
       "enabled": true
     }
   ]
