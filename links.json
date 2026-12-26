@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "7ed5c834-7774-4c13-b85a-1d379ca731e8",
+  "revision": "c4a3ae94-c7e0-45af-9dfc-ea274fa49f2c",
   "items": [
     {
       "id": "001",
@@ -228,6 +228,18 @@
       "id": "038",
       "name": "我的寶貝精靈",
       "url": "https://line.me/S/sticker/50596785",
+      "enabled": true
+    },
+    {
+      "id": "039",
+      "name": "牛奶的貼貼",
+      "url": "https://line.me/S/sticker/50642522",
+      "enabled": true
+    },
+    {
+      "id": "040",
+      "name": "小乖+NICO",
+      "url": "https://line.me/S/sticker/50653554",
       "enabled": true
     }
   ]
