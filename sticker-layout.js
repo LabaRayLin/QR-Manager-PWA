@@ -19,6 +19,8 @@
   const MIN_RECOMMENDED_QR_MM = 18;
   const PACKED_BRAND_TEXT = "AINO'S DAD · 謝謝您的支持";
   const DEFAULT_QR_PACK_MODE = 'all-in-one';
+  const DEFAULT_SHOW_CUT_GUIDES = true;
+  const PAIRED_START_SLOTS = Object.freeze([1, 3, 5, 7, 9, 11]);
   const PT_TO_MM = 25.4 / 72;
   const EPS = 1e-9;
   const DEFAULT_WHITE_THRESHOLD = 245;
@@ -954,6 +956,117 @@
     };
   }
 
+  function isValidPairedStartSlot(slotNumber) {
+    return Number.isInteger(slotNumber) && PAIRED_START_SLOTS.includes(slotNumber);
+  }
+
+  function getPairedSlotCapacity(startSlot) {
+    if (!isValidPairedStartSlot(startSlot)) {
+      throw new RangeError(`起始格位必須為 ${PAIRED_START_SLOTS.join('、')} 之一，收到：${startSlot}`);
+    }
+    return (SLOT_COUNT - startSlot + 1) / COLS;
+  }
+
+  function planPairedAssignments(startSlot, pairs, options = {}) {
+    const list = Array.isArray(pairs) ? pairs : [];
+    if (!isValidPairedStartSlot(startSlot)) {
+      return {
+        ok: false,
+        reason: 'invalid_start_slot',
+        startSlot,
+        maxPairs: 0,
+        placements: [],
+        overflowPairs: list.map((pair, pairIndex) => ({ pairIndex, pair, reason: 'invalid_start_slot' })),
+        overflowCount: list.length,
+        blockedPairs: [],
+        blockedCount: 0,
+        warning: `起始格位必須為第 ${PAIRED_START_SLOTS.join('、')} 格。`
+      };
+    }
+
+    const maxPairs = getPairedSlotCapacity(startSlot);
+    const occupiedSet = toSlotSet(options.occupiedSlots);
+    const placements = [];
+    const overflowPairs = [];
+    const blockedPairs = [];
+
+    for (let i = 0; i < list.length; i++) {
+      const pair = list[i] || {};
+      const shippingSlot = startSlot + i * COLS;
+      const qrSlot = shippingSlot + 1;
+
+      if (shippingSlot > SLOT_COUNT || qrSlot > SLOT_COUNT) {
+        overflowPairs.push({ pairIndex: i, pair, reason: 'overflow' });
+        continue;
+      }
+
+      const hasShipping = pair.shipping !== null && pair.shipping !== undefined;
+      const hasQr = pair.qr !== null && pair.qr !== undefined;
+      const conflictSlots = [];
+      if (hasShipping && occupiedSet.has(shippingSlot)) conflictSlots.push(shippingSlot);
+      if (hasQr && occupiedSet.has(qrSlot)) conflictSlots.push(qrSlot);
+
+      if (conflictSlots.length > 0) {
+        blockedPairs.push({
+          pairIndex: i,
+          pair,
+          shippingSlot,
+          qrSlot,
+          conflictSlots,
+          reason: 'occupied'
+        });
+        continue;
+      }
+
+      const shippingRect = getSlotRect(shippingSlot);
+      const qrRect = getSlotRect(qrSlot);
+      placements.push({
+        pairIndex: i,
+        shippingSlot,
+        qrSlot,
+        shipping: hasShipping ? pair.shipping : null,
+        qr: hasQr ? pair.qr : null,
+        shippingRect,
+        shippingContentRect: getSafeContentRect(shippingRect, options.safeEdgeMm),
+        qrRect,
+        qrContentRect: getSafeContentRect(qrRect, options.safeEdgeMm)
+      });
+    }
+
+    let ok = true;
+    let reason = null;
+    let warning = '';
+
+    if (overflowPairs.length > 0 && blockedPairs.length > 0) {
+      ok = false;
+      reason = 'overflow_and_occupied';
+      const conflicts = [...new Set(blockedPairs.flatMap(b => b.conflictSlots))].sort((a, b) => a - b);
+      warning = `從第 ${startSlot} 格起最多可排 ${maxPairs} 組，本次有 ${list.length} 組：第 ${conflicts.join('、')} 格已有內容未覆蓋，另有 ${overflowPairs.length} 組超出範圍未排入。`;
+    } else if (overflowPairs.length > 0) {
+      ok = false;
+      reason = 'overflow';
+      warning = `從第 ${startSlot} 格起剩餘 ${maxPairs} 組位置（第 ${startSlot}–${SLOT_COUNT} 格），本次共有 ${list.length} 組，已排入前 ${placements.length} 組；超出 ${overflowPairs.length} 組未排入，且未覆蓋其他格位。`;
+    } else if (blockedPairs.length > 0) {
+      ok = false;
+      reason = 'occupied';
+      const conflicts = [...new Set(blockedPairs.flatMap(b => b.conflictSlots))].sort((a, b) => a - b);
+      warning = `第 ${conflicts.join('、')} 格已有內容，已保留原格位不覆蓋，另有 ${blockedPairs.length} 組未排入。`;
+    }
+
+    return {
+      ok,
+      reason,
+      startSlot,
+      maxPairs,
+      placements,
+      overflowPairs,
+      overflowCount: overflowPairs.length,
+      blockedPairs,
+      blockedCount: blockedPairs.length,
+      warning
+    };
+  }
+
   return {
     PAGE_WIDTH_MM,
     PAGE_HEIGHT_MM,
@@ -968,10 +1081,15 @@
     MIN_RECOMMENDED_QR_MM,
     PACKED_BRAND_TEXT,
     DEFAULT_QR_PACK_MODE,
+    DEFAULT_SHOW_CUT_GUIDES,
+    PAIRED_START_SLOTS,
     DEFAULT_WHITE_THRESHOLD,
     DEFAULT_CROP_MARGIN_RATIO,
     resolveStickerTitle,
     getAutoSelectSlotCount,
+    isValidPairedStartSlot,
+    getPairedSlotCapacity,
+    planPairedAssignments,
     getSlotCoords,
     getSlotRect,
     getSpanRect,

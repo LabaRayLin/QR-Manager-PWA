@@ -2,12 +2,16 @@ import * as pdfjs from './vendor/pdfjs/pdf.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/pdf.worker.mjs', import.meta.url).href;
 
 const L = globalThis.StickerLayout;
+const Pdf = globalThis.A4Pdf;
 const CELL_SIZE_TEXT = `${L.CELL_WIDTH_MM} × ${L.CELL_HEIGHT_MM} mm`;
 const SPAN3_SIZE_TEXT = `${L.CELL_WIDTH_MM} × ${L.CELL_HEIGHT_MM * 3} mm`;
 const SHIPPING_PADDING_MM = 1.5;
 const MAX_PDF_BYTES = 50 * 1024 * 1024;
 const TARGET_PDF_SCALE = 4.2; // ~302 dpi (72pt * 4.2)
 const MAX_CANVAS_EDGE = 4200;
+const PDF_TEXT_DPI = 300;
+const PDF_PX_PER_MM = PDF_TEXT_DPI / 25.4;
+const PDF_FONT_FAMILY = '"Microsoft JhengHei", "PingFang TC", "Noto Sans TC", system-ui, sans-serif';
 
 const cssLink = document.createElement('link');
 cssLink.rel = 'stylesheet';
@@ -68,6 +72,19 @@ dialog.innerHTML = `
           <span id="stickerSlotSummary" class="sticker-badge">已選 0 格</span>
         </div>
         <div id="stickerModeBanner"></div>
+        <div class="sticker-paired-bar">
+          <label class="sticker-start-select">起始格位
+            <select id="stickerStartSlot" aria-label="成對排入起始格位">
+              <option value="1" selected>第 1 格（第 1 列：1–12）</option>
+              <option value="3">第 3 格（第 2 列：3–12）</option>
+              <option value="5">第 5 格（第 3 列：5–12）</option>
+              <option value="7">第 7 格（第 4 列：7–12）</option>
+              <option value="9">第 9 格（第 5 列：9–12）</option>
+              <option value="11">第 11 格（第 6 列：11–12）</option>
+            </select>
+          </label>
+          <button id="stickerPairedFill" type="button">成對排入（左寄件單＋右 QR）</button>
+        </div>
         <div class="sticker-grid-toolbar">
           <div class="sticker-grid-toolbar-btns">
             <button id="stickerSelectAll" type="button" class="secondary">全選</button>
@@ -77,7 +94,7 @@ dialog.innerHTML = `
         </div>
         <div id="stickerGrid" role="group" aria-label="12 格貼紙位置"></div>
         <div class="sticker-options-row">
-          <label class="sticker-check-inline"><input id="stickerCutGuides" type="checkbox"><span>印裁切輔助線（細淺灰線）</span></label>
+          <label class="sticker-check-inline"><input id="stickerCutGuides" type="checkbox" ${L.DEFAULT_SHOW_CUT_GUIDES !== false ? 'checked' : ''}><span>印裁切輔助線（細淺灰線）</span></label>
         </div>
         <p id="stickerPackNote" class="sticker-pack-note" hidden></p>
         <p id="stickerWarning" class="sticker-warning" role="status" aria-live="polite" hidden></p>
@@ -87,7 +104,8 @@ dialog.innerHTML = `
     </div>
   </div>
   <div class="actions">
-    <button id="previewSticker" type="button">預覽貼紙 A4／輸出 PDF</button>
+    <button id="downloadStickerPdf" type="button">下載 A4 PDF</button>
+    <button id="previewSticker" type="button" class="secondary">預覽貼紙 A4／列印</button>
     <button id="closeSticker" type="button" class="secondary">關閉</button>
   </div>
 `;
@@ -97,7 +115,10 @@ const el = id => dialog.querySelector('#' + id);
 
 let selectedQrIds = [];
 let selectedQrSlots = new Set();
+let qrSlotsAutoInitialized = false;
+let pairedQrSlots = new Set();
 let qrPackMode = L.DEFAULT_QR_PACK_MODE || 'all-in-one';
+let startSlot = L.PAIRED_START_SLOTS ? L.PAIRED_START_SLOTS[0] : 1;
 let shippingLabels = [];
 let nextLabelUid = 1;
 let placingLabelUid = null;
@@ -272,6 +293,7 @@ function renderShippingList() {
       unplaceBtn.onclick = () => {
         label.startSlot = null;
         label.slots = [];
+        label.pairedPlaced = false;
         setError('');
         renderAll();
       };
@@ -306,12 +328,17 @@ function changeLabelSpan(label, newSpanRows) {
   const check = L.checkVerticalSpan(label.startSlot, newSpanRows, otherOccupied);
   if (check.ok) {
     label.slots = check.slots;
-    for (const s of check.slots) selectedQrSlots.delete(s);
+    label.pairedPlaced = false;
+    for (const s of check.slots) {
+      selectedQrSlots.delete(s);
+      pairedQrSlots.delete(s);
+    }
     setError('');
     setStatus(`已調整「${label.labelTitle}」為第 ${check.slots.join('、')} 格。`);
   } else {
     label.startSlot = null;
     label.slots = [];
+    label.pairedPlaced = false;
     placingLabelUid = label.uid;
     setError(`${check.message} 請重新點選右側格子放置「${label.labelTitle}」。`);
   }
@@ -406,6 +433,7 @@ function renderGrid() {
           ev.stopPropagation();
           shippingOwner.startSlot = null;
           shippingOwner.slots = [];
+          shippingOwner.pairedPlaced = false;
           setError('');
           renderAll();
         };
@@ -512,8 +540,13 @@ function handleSlotClick(slot) {
       return;
     }
     activeLabel.startSlot = slot;
+    activeLabel.startSlot = slot;
     activeLabel.slots = check.slots;
-    for (const s of check.slots) selectedQrSlots.delete(s);
+    activeLabel.pairedPlaced = false;
+    for (const s of check.slots) {
+      selectedQrSlots.delete(s);
+      pairedQrSlots.delete(s);
+    }
     setError('');
     setStatus(`已將「${activeLabel.labelTitle}」排入第 ${check.slots.join('、')} 格。`);
     const nextUnplaced = shippingLabels.find(x => x.startSlot === null);
@@ -529,12 +562,113 @@ function handleSlotClick(slot) {
     return;
   }
 
+  qrSlotsAutoInitialized = false;
+  pairedQrSlots.delete(slot);
   if (selectedQrSlots.has(slot)) {
     selectedQrSlots.delete(slot);
   } else {
     selectedQrSlots.add(slot);
   }
   setError('');
+  renderAll();
+}
+
+function pairedFillFromStartSlot() {
+  if (importingPdf) return;
+  pruneSelectedQrIds();
+  const chosenStart = Number(el('stickerStartSlot').value);
+  startSlot = L.isValidPairedStartSlot(chosenStart) ? chosenStart : 1;
+
+  const selectedItems = getSelectedQrItems();
+  let targetShipping = shippingLabels.filter(x => x.startSlot === null);
+
+  if (targetShipping.length === 0 && shippingLabels.length > 0) {
+    const previouslyPaired = shippingLabels.filter(x => x.pairedPlaced);
+    if (previouslyPaired.length > 0) {
+      for (const lbl of previouslyPaired) {
+        lbl.startSlot = null;
+        lbl.slots = [];
+        lbl.pairedPlaced = false;
+      }
+      for (const s of pairedQrSlots) selectedQrSlots.delete(s);
+      pairedQrSlots.clear();
+      targetShipping = previouslyPaired;
+    }
+  }
+
+  if (qrSlotsAutoInitialized) {
+    selectedQrSlots.clear();
+    qrSlotsAutoInitialized = false;
+  }
+
+  const shippingOccupied = getShippingOccupiedSlots();
+  const manualQrSlots = [...selectedQrSlots].filter(s => !shippingOccupied.has(s));
+
+  let switchedPackMode = false;
+  let qrGroups = [];
+  if (selectedItems.length > 0) {
+    if (qrPackMode === 'all-in-one' && targetShipping.length <= 1 && manualQrSlots.length === 0) {
+      qrGroups = [selectedItems];
+    } else {
+      if (qrPackMode === 'all-in-one' && (targetShipping.length > 1 || manualQrSlots.length > 0) && selectedItems.length > 1) {
+        qrPackMode = 'one-per-slot';
+        const onePerSlotRadio = dialog.querySelector('input[name="stickerQrPackMode"][value="one-per-slot"]');
+        if (onePerSlotRadio) onePerSlotRadio.checked = true;
+        switchedPackMode = true;
+      }
+      const remainingItems = selectedItems.slice(manualQrSlots.length);
+      qrGroups = remainingItems.map(item => [item]);
+    }
+  }
+
+  const pairCount = Math.max(targetShipping.length, qrGroups.length);
+  if (pairCount === 0) {
+    setError('請先匯入待排入的寄件單 PDF，或勾選尚未排入的感謝回函 QR 貼圖。');
+    renderAll();
+    return;
+  }
+
+  const pairs = [];
+  for (let i = 0; i < pairCount; i++) {
+    pairs.push({
+      shipping: i < targetShipping.length ? targetShipping[i] : null,
+      qr: i < qrGroups.length ? qrGroups[i] : null
+    });
+  }
+
+  const occupiedSlots = new Set([...shippingOccupied, ...manualQrSlots]);
+  const plan = L.planPairedAssignments(startSlot, pairs, { occupiedSlots });
+
+  for (const p of plan.placements) {
+    if (p.shipping) {
+      p.shipping.spanRows = 1;
+      p.shipping.startSlot = p.shippingSlot;
+      p.shipping.slots = [p.shippingSlot];
+      p.shipping.pairedPlaced = true;
+      selectedQrSlots.delete(p.shippingSlot);
+      pairedQrSlots.delete(p.shippingSlot);
+    }
+    if (p.qr) {
+      selectedQrSlots.add(p.qrSlot);
+      pairedQrSlots.add(p.qrSlot);
+    }
+  }
+
+  placingLabelUid = null;
+  const modeNote = switchedPackMode ? '（已自動切換為「每張貼圖一格」以對應多組寄件單）' : '';
+  if (!plan.ok) {
+    setError(plan.warning);
+    if (plan.placements.length > 0) {
+      const slotDesc = plan.placements.map(p => `${p.shippingSlot}＋${p.qrSlot}`).join('、');
+      setStatus(`已成對排入 ${plan.placements.length} 組（第 ${slotDesc} 格）${modeNote}。`);
+    } else {
+      setStatus('');
+    }
+  } else {
+    setError('');
+    const slotDesc = plan.placements.map(p => `${p.shippingSlot}＋${p.qrSlot}`).join('、');
+    setStatus(`已從第 ${startSlot} 格依序成對排入 ${plan.placements.length} 組（第 ${slotDesc} 格）${modeNote}。`);
+  }
   renderAll();
 }
 
@@ -562,7 +696,11 @@ function autoPlaceShippingLabels() {
     if (found) {
       label.startSlot = found.startSlot;
       label.slots = found.slots;
-      for (const s of found.slots) selectedQrSlots.delete(s);
+      label.pairedPlaced = false;
+      for (const s of found.slots) {
+        selectedQrSlots.delete(s);
+        pairedQrSlots.delete(s);
+      }
       placedCount++;
     } else {
       failedCount++;
@@ -611,6 +749,8 @@ async function importPdfFiles(fileList) {
   setError('');
   setStatus('正在於本機讀取 PDF…');
   el('previewSticker').disabled = true;
+  if (el('downloadStickerPdf')) el('downloadStickerPdf').disabled = true;
+  if (el('stickerPairedFill')) el('stickerPairedFill').disabled = true;
   renderShippingList();
 
   let firstNewUid = null;
@@ -694,6 +834,8 @@ async function importPdfFiles(fileList) {
   } finally {
     importingPdf = false;
     el('previewSticker').disabled = false;
+    if (el('downloadStickerPdf')) el('downloadStickerPdf').disabled = false;
+    if (el('stickerPairedFill')) el('stickerPairedFill').disabled = false;
     el('stickerPdfFile').value = '';
     renderAll();
   }
@@ -937,28 +1079,341 @@ function buildShippingCell(doc, label, rect) {
   return cell;
 }
 
+function validateOutputState() {
+  pruneSelectedQrIds();
+  const unplaced = shippingLabels.filter(x => x.startSlot === null);
+  if (unplaced.length > 0) {
+    throw new Error(`尚有 ${unplaced.length} 張寄件單尚未排入格子，請點選右側格子放置、按「自動填入空格」或刪除不需要的寄件單。`);
+  }
+
+  const qrPlan = getQrPlan();
+  if (!qrPlan.ok) {
+    throw new Error(qrPlan.warning);
+  }
+
+  const placedShipping = shippingLabels.filter(x => x.startSlot !== null);
+  if (qrPlan.assignments.length === 0 && placedShipping.length === 0) {
+    throw new Error('請至少勾選一組貼圖並選擇格子，或排入一張蝦皮寄件單。');
+  }
+
+  if (qrPlan.assignments.length > 0) {
+    config();
+  }
+
+  return { qrPlan, placedShipping };
+}
+
+function mmToPdfPx(mm) {
+  return mm * PDF_PX_PER_MM;
+}
+
+function ptToPdfPx(pt) {
+  return (pt * 25.4 / 72) * PDF_PX_PER_MM;
+}
+
+function wrapCanvasText(ctx, text, maxWidthPx, maxLines) {
+  const str = String(text || '').trim();
+  if (!str) return [];
+  const lines = [];
+  let current = '';
+  for (const ch of str) {
+    const next = current + ch;
+    if (ctx.measureText(next).width <= maxWidthPx || current.length === 0) {
+      current = next;
+    } else {
+      lines.push(current);
+      current = ch;
+      if (lines.length === maxLines) break;
+    }
+  }
+  if (current && lines.length < maxLines) {
+    lines.push(current);
+  } else if (lines.length === maxLines) {
+    const consumed = lines.join('').length;
+    if (consumed < str.length) {
+      let last = lines[maxLines - 1];
+      while (last.length > 1 && ctx.measureText(last + '…').width > maxWidthPx) {
+        last = last.slice(0, -1);
+      }
+      lines[maxLines - 1] = last + '…';
+    }
+  }
+  return lines;
+}
+
+function fitSingleLineText(ctx, text, maxWidthPx) {
+  const str = String(text || '').trim();
+  if (ctx.measureText(str).width <= maxWidthPx) return str;
+  let cut = str;
+  while (cut.length > 1 && ctx.measureText(cut + '…').width > maxWidthPx) {
+    cut = cut.slice(0, -1);
+  }
+  return cut + '…';
+}
+
+function renderSingleQrCellToPdf(assignment, images, rects) {
+  const { rect, item } = assignment;
+  const safeRect = assignment.contentRect || L.getSafeContentRect(rect);
+  const singleLayout = L.computePackedCellLayout([item], {
+    cellWidthMm: safeRect.width,
+    cellHeightMm: safeRect.height
+  });
+  const tile = singleLayout.tiles[0];
+  const textRect = tile.textRect;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(mmToPdfPx(textRect.width)));
+  canvas.height = Math.max(1, Math.round(mmToPdfPx(textRect.height)));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const padY = mmToPdfPx(0.5);
+  const w = canvas.width;
+  const h = canvas.height;
+
+  // Brand line at top
+  const brandPx = ptToPdfPx(7);
+  ctx.font = `700 ${brandPx}px ${PDF_FONT_FAMILY}`;
+  ctx.fillStyle = '#5b725e';
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.fillText(fitSingleLineText(ctx, L.PACKED_BRAND_TEXT, w), 0, padY);
+
+  // Bottom meta block (QR ID + note pill)
+  const noteFontPx = ptToPdfPx(7.2);
+  const notePadY = mmToPdfPx(0.9);
+  const notePadX = mmToPdfPx(1.8);
+  const noteBoxH = noteFontPx * 1.25 + notePadY * 2;
+  const noteY = h - padY - noteBoxH;
+
+  ctx.fillStyle = '#eef3e6';
+  ctx.fillRect(0, noteY, w, noteBoxH);
+  ctx.fillStyle = '#234f43';
+  ctx.fillRect(0, noteY, mmToPdfPx(0.8), noteBoxH);
+  ctx.font = `700 ${noteFontPx}px ${PDF_FONT_FAMILY}`;
+  ctx.fillStyle = '#1c3a31';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(fitSingleLineText(ctx, '無法開啟請私訊我開通', w - notePadX * 2), notePadX, noteY + noteBoxH / 2);
+
+  const idFontPx = ptToPdfPx(8);
+  const idY = noteY - mmToPdfPx(1.2) - idFontPx * 1.2;
+  ctx.font = `700 ${idFontPx}px ${PDF_FONT_FAMILY}`;
+  ctx.fillStyle = '#355a48';
+  ctx.textBaseline = 'top';
+  ctx.fillText(fitSingleLineText(ctx, 'QR 編號：' + item.id, w), 0, idY);
+
+  // Title centered vertically between brand and meta
+  const titleFontPx = ptToPdfPx(tile.typography.titleFontPt);
+  ctx.font = `700 ${titleFontPx}px ${PDF_FONT_FAMILY}`;
+  ctx.fillStyle = '#1c3a31';
+  const titleLines = wrapCanvasText(ctx, tile.title || L.resolveStickerTitle(item), w, 3);
+  const lineH = titleFontPx * 1.22;
+  const availTop = padY + brandPx * 1.3;
+  const availBottom = idY - mmToPdfPx(0.8);
+  const blockH = titleLines.length * lineH;
+  const titleStartY = Math.max(availTop, availTop + (availBottom - availTop - blockH) / 2);
+  ctx.textBaseline = 'top';
+  for (let i = 0; i < titleLines.length; i++) {
+    ctx.fillText(titleLines[i], 0, titleStartY + i * lineH);
+  }
+
+  images.push({
+    jpegBytes: Pdf.dataUrlToUint8Array(canvas.toDataURL('image/jpeg', 0.95)),
+    widthPx: canvas.width,
+    heightPx: canvas.height,
+    xMm: rect.x + textRect.x,
+    yMm: rect.y + safeRect.insetTop + textRect.y,
+    widthMm: textRect.width,
+    heightMm: textRect.height
+  });
+
+  const qrCode = qrcodegen.QrCode.encodeText(qrUrl(item), qrcodegen.QrCode.Ecc.MEDIUM);
+  rects.push(
+    ...Pdf.buildQrVectorRects(
+      qrCode,
+      rect.x + tile.qrRect.x,
+      rect.y + safeRect.insetTop + tile.qrRect.y,
+      tile.qrRect.width,
+      4
+    )
+  );
+}
+
+function renderPackedQrCellToPdf(assignment, images, rects) {
+  const { rect, items: packedItems, layout } = assignment;
+  const safeRect = assignment.contentRect || L.getSafeContentRect(rect);
+  if (packedItems.length === 1) {
+    renderSingleQrCellToPdf({ slot: assignment.slot, rect, contentRect: safeRect, item: packedItems[0] }, images, rects);
+    return;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(mmToPdfPx(safeRect.width)));
+  canvas.height = Math.max(1, Math.round(mmToPdfPx(safeRect.height)));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  if (layout.header) {
+    const hx = mmToPdfPx(layout.header.x);
+    const hy = mmToPdfPx(layout.header.y);
+    const hw = mmToPdfPx(layout.header.width);
+    const hh = mmToPdfPx(layout.header.height);
+    const hFontPx = ptToPdfPx(layout.header.fontSizePt);
+    ctx.font = `700 ${hFontPx}px ${PDF_FONT_FAMILY}`;
+    ctx.fillStyle = '#4e6958';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(fitSingleLineText(ctx, layout.header.text, hw), hx + hw / 2, hy + hh / 2);
+    ctx.fillStyle = '#dde6dc';
+    ctx.fillRect(hx, hy + hh - mmToPdfPx(0.2), hw, Math.max(1, mmToPdfPx(0.2)));
+  }
+
+  for (const tile of layout.tiles) {
+    const tx = mmToPdfPx(tile.textRect.x);
+    const ty = mmToPdfPx(tile.textRect.y);
+    const tw = mmToPdfPx(tile.textRect.width);
+    const th = mmToPdfPx(tile.textRect.height);
+
+    const titleFontPx = ptToPdfPx(tile.typography.titleFontPt);
+    const idFontPx = ptToPdfPx(tile.typography.idFontPt);
+    const titleLineH = titleFontPx * 1.16;
+    const idLineH = idFontPx * 1.15;
+    const gapPx = mmToPdfPx(0.4);
+
+    ctx.font = `700 ${titleFontPx}px ${PDF_FONT_FAMILY}`;
+    const titleLines = wrapCanvasText(ctx, tile.title || L.resolveStickerTitle(tile.item), tw, tile.typography.maxTitleLines);
+    const totalBlockH = titleLines.length * titleLineH + gapPx + idLineH;
+    const isVertical = layout.arrangement === 'vertical';
+    const startY = isVertical ? ty : ty + Math.max(0, (th - totalBlockH) / 2);
+    const anchorX = isVertical ? tx + tw / 2 : tx;
+
+    ctx.textAlign = isVertical ? 'center' : 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#1c3a31';
+    for (let i = 0; i < titleLines.length; i++) {
+      ctx.fillText(titleLines[i], anchorX, startY + i * titleLineH);
+    }
+
+    ctx.font = `700 ${idFontPx}px ${PDF_FONT_FAMILY}`;
+    ctx.fillStyle = '#355a48';
+    ctx.fillText(fitSingleLineText(ctx, 'QR 編號：' + tile.item.id, tw), anchorX, startY + titleLines.length * titleLineH + gapPx);
+  }
+
+  images.push({
+    jpegBytes: Pdf.dataUrlToUint8Array(canvas.toDataURL('image/jpeg', 0.95)),
+    widthPx: canvas.width,
+    heightPx: canvas.height,
+    xMm: rect.x,
+    yMm: rect.y + safeRect.insetTop,
+    widthMm: safeRect.width,
+    heightMm: safeRect.height
+  });
+
+  for (const tile of layout.tiles) {
+    const qrCode = qrcodegen.QrCode.encodeText(qrUrl(tile.item), qrcodegen.QrCode.Ecc.MEDIUM);
+    rects.push(
+      ...Pdf.buildQrVectorRects(
+        qrCode,
+        rect.x + tile.qrRect.x,
+        rect.y + safeRect.insetTop + tile.qrRect.y,
+        tile.qrRect.width,
+        4
+      )
+    );
+  }
+}
+
+function renderShippingCellToPdf(label, rect, images) {
+  const safeRect = L.getSafeContentRect(rect);
+  const src = label.canvas;
+  const fit = L.fitMediaToBox(src.width, src.height, safeRect.width, safeRect.height, {
+    paddingMm: SHIPPING_PADDING_MM
+  });
+
+  let out = src;
+  if (fit.rotate) {
+    out = document.createElement('canvas');
+    out.width = src.height;
+    out.height = src.width;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.translate(out.width, 0);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(src, 0, 0);
+  }
+
+  images.push({
+    jpegBytes: Pdf.dataUrlToUint8Array(out.toDataURL('image/jpeg', 0.95)),
+    widthPx: out.width,
+    heightPx: out.height,
+    xMm: rect.x + fit.offsetX,
+    yMm: rect.y + safeRect.insetTop + fit.offsetY,
+    widthMm: fit.drawWidth,
+    heightMm: fit.drawHeight
+  });
+}
+
+function exportStickerA4Pdf(showGuidesOverride = null) {
+  if (importingPdf) return;
+  try {
+    if (!Pdf || typeof Pdf.buildSinglePageA4Pdf !== 'function') {
+      throw new Error('A4 PDF 模組未載入，請重新整理頁面。');
+    }
+    const { qrPlan, placedShipping } = validateOutputState();
+    const showGuides = showGuidesOverride !== null ? Boolean(showGuidesOverride) : el('stickerCutGuides').checked;
+
+    const images = [];
+    const rects = [];
+    const lines = [];
+
+    for (const assignment of qrPlan.assignments) {
+      if (qrPackMode === 'all-in-one') {
+        renderPackedQrCellToPdf(assignment, images, rects);
+      } else {
+        renderSingleQrCellToPdf(assignment, images, rects);
+      }
+    }
+
+    const placedShippingRects = placedShipping.map(label => L.getSpanRect(label.startSlot, label.spanRows));
+    for (let i = 0; i < placedShipping.length; i++) {
+      renderShippingCellToPdf(placedShipping[i], placedShippingRects[i], images);
+    }
+
+    if (showGuides) {
+      const segments = L.computeCutGuideSegments(placedShippingRects);
+      for (const seg of segments) {
+        lines.push({
+          x1Mm: seg.x1,
+          y1Mm: seg.y1,
+          x2Mm: seg.x2,
+          y2Mm: seg.y2,
+          lineWidthMm: 0.2,
+          strokeRgb: [198 / 255, 198 / 255, 198 / 255]
+        });
+      }
+    }
+
+    const pdfBytes = Pdf.buildSinglePageA4Pdf({ images, rects, lines });
+    const url = URL.createObjectURL(new Blob([pdfBytes], { type: 'application/pdf' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'sticker-a4-12grid.pdf';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    setError('');
+    setStatus('已直接下載標準單頁 A4 PDF（210 × 297 mm）。');
+  } catch (e) {
+    setError(e.message);
+  }
+}
+
 function openPreview() {
   if (importingPdf) return;
   try {
-    pruneSelectedQrIds();
-    const unplaced = shippingLabels.filter(x => x.startSlot === null);
-    if (unplaced.length > 0) {
-      throw new Error(`尚有 ${unplaced.length} 張寄件單尚未排入格子，請點選右側格子放置、按「自動填入空格」或刪除不需要的寄件單。`);
-    }
-
-    const qrPlan = getQrPlan();
-    if (!qrPlan.ok) {
-      throw new Error(qrPlan.warning);
-    }
-
-    const placedShipping = shippingLabels.filter(x => x.startSlot !== null);
-    if (qrPlan.assignments.length === 0 && placedShipping.length === 0) {
-      throw new Error('請至少勾選一組貼圖並選擇格子，或排入一張蝦皮寄件單。');
-    }
-
-    if (qrPlan.assignments.length > 0) {
-      config();
-    }
+    const { qrPlan, placedShipping } = validateOutputState();
 
     const showGuides = el('stickerCutGuides').checked;
     const w = window.open('', '_blank');
@@ -976,9 +1431,15 @@ function openPreview() {
 
     const nav = doc.createElement('nav');
     nav.className = 'sticker-nav';
+
+    const downloadBtn = doc.createElement('button');
+    downloadBtn.type = 'button';
+    downloadBtn.textContent = '直接下載 A4 PDF';
+    downloadBtn.onclick = () => exportStickerA4Pdf(guideToggle.checked);
+
     const printBtn = doc.createElement('button');
     printBtn.type = 'button';
-    printBtn.textContent = '列印／另存 PDF';
+    printBtn.textContent = '瀏覽器列印';
     printBtn.onclick = () => w.print();
 
     const guideLabel = doc.createElement('label');
@@ -990,7 +1451,7 @@ function openPreview() {
     const reminder = doc.createElement('span');
     reminder.textContent = `列印設定：A4 直式・縮放 100%・邊界「無」・關閉頁首頁尾・開啟背景圖形。每格 ${CELL_SIZE_TEXT}（${L.COLS} 欄 × ${L.ROWS} 列，左右各留 ${L.SIDE_MARGIN_MM} mm 邊界，第 1／${L.ROWS} 列上下各內縮 ${L.PRINT_SAFE_EDGE_MM} mm 安全邊）。`;
 
-    nav.append(printBtn, guideLabel, reminder);
+    nav.append(downloadBtn, printBtn, guideLabel, reminder);
 
     const sheet = doc.createElement('section');
     sheet.className = 'sticker-sheet' + (showGuides ? ' show-cut-guides' : '');
@@ -1021,6 +1482,7 @@ function openStickerDialog(initialIds) {
   if (selectedQrSlots.size === 0 && getShippingOccupiedSlots().size === 0 && selectedQrIds.length > 0) {
     const autoCount = L.getAutoSelectSlotCount(qrPackMode, selectedQrIds.length);
     for (let s = 1; s <= autoCount; s++) selectedQrSlots.add(s);
+    qrSlotsAutoInitialized = autoCount > 0;
   }
   setError('');
   renderAll();
@@ -1034,6 +1496,11 @@ el('closeSticker').onclick = () => dialog.close();
 el('stickerQrSearch').oninput = renderQrChoices;
 el('stickerPdfFile').onchange = () => importPdfFiles(el('stickerPdfFile').files);
 el('stickerAutoPlace').onclick = autoPlaceShippingLabels;
+el('stickerStartSlot').onchange = () => {
+  const v = Number(el('stickerStartSlot').value);
+  startSlot = L.isValidPairedStartSlot(v) ? v : 1;
+};
+el('stickerPairedFill').onclick = pairedFillFromStartSlot;
 el('stickerClearShipping').onclick = () => {
   shippingLabels = [];
   placingLabelUid = null;
@@ -1043,6 +1510,7 @@ el('stickerClearShipping').onclick = () => {
 };
 el('stickerSelectAll').onclick = () => {
   const shippingOcc = getShippingOccupiedSlots();
+  qrSlotsAutoInitialized = false;
   for (let s = 1; s <= L.SLOT_COUNT; s++) {
     if (!shippingOcc.has(s)) selectedQrSlots.add(s);
   }
@@ -1051,6 +1519,8 @@ el('stickerSelectAll').onclick = () => {
 };
 el('stickerClearSlots').onclick = () => {
   selectedQrSlots.clear();
+  pairedQrSlots.clear();
+  qrSlotsAutoInitialized = false;
   setError('');
   renderAll();
 };
@@ -1072,4 +1542,5 @@ for (const radio of dialog.querySelectorAll('input[name="stickerShippingSpan"]')
     renderAll();
   };
 }
+el('downloadStickerPdf').onclick = () => exportStickerA4Pdf();
 el('previewSticker').onclick = openPreview;

@@ -232,6 +232,40 @@
   padding: 6px 11px;
   font-size: 13px;
 }
+.sticker-paired-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  background: #eef4ed;
+  border: 1px solid #d4dfd5;
+  border-radius: 10px;
+}
+.sticker-start-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d493f;
+}
+.sticker-start-select select {
+  padding: 6px 8px;
+  border: 1px solid #bfd0c3;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #183b36;
+  font: inherit;
+  font-weight: 500;
+}
+.sticker-paired-bar button {
+  padding: 7px 12px;
+  font-size: 13px;
+}
 #stickerGrid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);

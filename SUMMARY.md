@@ -1,80 +1,88 @@
-# SUMMARY — qrtopcut1：貼紙 12 格（A4 2×6）第 1 列上緣、第 6 列下緣 5mm 列印安全邊
+# SUMMARY — qrux1：自動合併發布、本機記住權杖、12 格 A4 起始格成對排入與直接下載 PDF
 
-## 一、問題與原因
+## 一、改動檔案一覽
 
-- 原本 12 格貼紙的格子高度為 `49.5 mm`，第 1 列（第 1、2 格）從 `y = 0 mm` 開始、第 6 列（第 11、12 格）至 `y = 297 mm` 結束。
-- 第 1 列寄件單僅有 `1.5 mm` 格內距加裁白留白，墨跡從頁面頂端約 `2 mm` 即開始，落入實體印表機上緣不可列印區，導致寄件單轉 90° 後朝向紙張上方的那排字被切掉一點；第 6 列下緣亦有相同風險。
-- 檢查實印 PDF 後確認：寄件單四邊框線與文字在 PDF 內均完整，並未被裁白演算法裁到，切邊主因是貼紙內容過於靠近紙張上下邊緣。
+### 新增檔案
+- `sync-utils.js`：抽離純邏輯 UMD 模組（瀏覽器掛載 `globalThis.QrSyncUtils`，Node 可 `require` 測試），提供遠端與本機草稿智慧合併（支援 2-way 與 3-way 基準比對）、衝突偵測與確認提示格式、合併摘要格式化、完整發布流程協調（`executePublishFlow`）、本機權杖記憶讀寫清除，以及嚴格排除權杖的備份 JSON 建構（`createBackupPayload`）。
+- `a4-pdf.js`：抽離無外部相依的純 JS 單頁標準 A4 PDF 1.4 產生器（瀏覽器掛載 `globalThis.A4Pdf`，Node 可 `require` 測試），固定輸出單頁 `/Count 1`、`/MediaBox [0 0 595.28 841.89]`（`210 × 297 mm`），支援 JPEG XObject 嵌入、純向量 QR 模組矩形（`buildQrVectorRects`）與純向量裁切輔助線，並產出精確位元組偏移之 `xref` 表。
+- `tests/qrux1.test.js`：以 Node 內建 `node --test` 撰寫之單元與流程測試（全 mock／fixture，不呼叫真實 GitHub API、不含真實權杖），共 11 項測試。
 
----
-
-## 二、改動檔案一覽
-
+### 修改檔案
+- `index.html`：
+  - 於「專用權杖」欄位旁加入「記住在此瀏覽器」勾選框（`#rememberToken`，預設不勾選），並更新說明文字。
+  - 依序載入 `sync-utils.js` 與 `a4-pdf.js`。
+- `style.css`：新增 `.token-row`、`.token-field`、`.token-remember` 版面與手機 RWD 樣式。
+- `app.js`：
+  - 啟動時透過 `QrSyncUtils.restoreTokenState(localStorage)` 還原記住狀態與權杖欄位；監聽 `#rememberToken` 切換與 `#token` 輸入同步寫入／立即清除 `localStorage`；按「清除權杖」同步取消勾選並清空本機儲存權杖。
+  - 「備份 JSON」改由 `QrSyncUtils.createBackupPayload(items)` 產生，確保絕不含權杖與記住設定。
+  - `connect()` 與成功 `publish()` 時另外於 `localStorage` 記錄基準快照（`qr-base:...`）供後續 3-way 合併判斷。
+  - `publish()` 在尚未連線讀取（`!connected`）時改走 `QrSyncUtils.executePublishFlow`：自動先向 GitHub 抓取最新 `links.json` 與最新 SHA 並智慧合併；無衝突直接以最新 SHA 發布並顯示合併摘要；遇同編號內容衝突則跳出清楚清單請使用者確認，取消則不發布、不改動任何資料；若 `PUT` 回應 409／422 則安全中止且不改動本機草稿或默默覆蓋遠端。
+  - 保留既有「先連線讀取再編輯發布（含外部裝置 SHA 檢查）」與「備份／匯入 JSON」流程。
 - `sticker-layout.js`：
-  - 新增並匯出常數 `PRINT_SAFE_EDGE_MM = 5`（上下安全邊預設 5 mm），原有格線、格子位置（`80 × 49.5 mm`）、左右 `25 mm` 邊界與 `computeCutGuideSegments` 裁切輔助線皆完全不動。
-  - 新增並匯出 `getSafeContentRect(rect, safeEdgeMm = PRINT_SAFE_EDGE_MM)`：
-    - 僅對碰到紙張上緣（第 1 列，或從第 1 列起的直向 3 格）與下緣（第 6 列，或到第 6 列止的直向 3 格）內縮 5 mm，回傳可用內容區 `{ x, y, width, height, insetTop, insetBottom }`（第 1 列內容 `y` 從 `5 mm` 開始、可用高 `44.5 mm`；第 6 列內容底部不超過 `292 mm`、可用高 `44.5 mm`；碰上下緣的直向 3 格可用高 `143.5 mm`）。
-    - 中間列（第 2～5 列，以及不碰上下緣的直向 3 格組合）`insetTop = 0, insetBottom = 0`，完全不變。
-  - `assignItemsToSlots` 與 `assignAllItemsToSingleSlot` 的指派結果附加 `contentRect`；`assignAllItemsToSingleSlot` 改依目標格子的 `contentRect` 寬高計算同格排版（含 QR 尺寸與 `< 18 mm` 警告）。
-  - 修正 `choosePackedTypography` 在高度較緊湊（如第 1／6 列同格 8 張）時不會提前跳出字體縮放迴圈，確保標題＋編號不超出文字框。
+  - 完整保留既有 v16 滿格排版、裁白與第 1／6 列 5 mm 安全邊計算。
+  - 新增並匯出 `PAIRED_START_SLOTS = [1, 3, 5, 7, 9, 11]`、`DEFAULT_SHOW_CUT_GUIDES = true`、`isValidPairedStartSlot`、`getPairedSlotCapacity` 與 `planPairedAssignments(startSlot, pairs, options)`。
 - `sticker.js`：
-  - `buildQrCell`、`buildPackedQrCell`、`buildShippingCell` 外框維持原物理格子位置（對齊實體貼紙紙），內部內容改依 `L.getSafeContentRect(rect)` 的可用高度等比例縮放置中，並以 `insetTop`／`insetBottom` 內縮定位。
-  - 對話框說明與預覽頁列印提醒同步以 `L.PRINT_SAFE_EDGE_MM` 標示第 1／6 列上下各內縮 5 mm 安全邊。
-  - 畫面格線（`buildScreenGridSvg`）與裁切輔助線（`buildCutGuidesSvg`）維持原位不動。
-- `sw.js`：
-  - 快取版本由 `qr-manager-v15` 升至 `qr-manager-v16`。
-- `test-sticker.cjs`：
-  - 更新 `sw.js` 版本斷言為 `qr-manager-v16` 與 `sticker.js` 接線檢查。
-  - 新增第 15 項測試，以合成假資料驗證：`PRINT_SAFE_EDGE_MM`、第 1／6 列可用區內縮 5 mm、第 2～5 列不變、直向 3 格碰上／下緣與中間組合處理、格子位置與裁切輔助線不變、寄件單與單張／多張 QR（1～12 張）皆不超出可用區且不變形、以及第 1／6 列同格 4 張觸發 `< 18 mm` 警告。
+  - 新增「起始格位選擇（第 1／3／5／7／9／11 格）」下拉選單（`#stickerStartSlot`）與「成對排入（左寄件單＋右 QR）」快捷按鈕（`#stickerPairedFill`），依序排入 `(start, start+1)`、`(start+2, start+3)`……；超出剩餘格位或遇已佔用格位採保守處理，清楚提示且絕不覆蓋超出範圍或既有內容；完整保留原本單格自由點選、替換、3 格切換與清空功能。
+  - 「印裁切輔助線」預設改為開啟（`DEFAULT_SHOW_CUT_GUIDES = true`）。
+  - 新增一鍵「下載 A4 PDF」（`#downloadStickerPdf`）與預覽視窗內的「直接下載 A4 PDF」按鈕，改以 `A4Pdf.buildSinglePageA4Pdf` 直接產生並下載標準單頁 A4 `sticker-a4-12grid.pdf`（不依賴瀏覽器列印對話框，同時保留預覽／瀏覽器列印選項）。
+- `sticker.css`：新增 `.sticker-paired-bar` 與 `.sticker-start-select` 控制列樣式。
+- `sw.js`：快取版本由 `qr-manager-v16` 遞增為 `qr-manager-v17`，並將 `sync-utils.js`、`a4-pdf.js` 加入 `ASSETS`。
+- `test-sticker.cjs`：同步 `sw.js` 快取版本斷言為 `qr-manager-v17`。
+- `links.json`：**完全未改動**（`git diff origin/main -- links.json` 為空）。
 
 ---
 
-## 三、寄件單裁白保留邊檢查
+## 二、三項需求實作摘要
 
-- 現行 `detectContentBounds` 使用 `DEFAULT_WHITE_THRESHOLD = 245`（凡有效亮度低於 245 之像素均納入內容邊界）與 `DEFAULT_CROP_MARGIN_RATIO = 0.015`（四邊各外擴最長內容邊的 1.5%，至少 1 px；302 dpi A6 寄件單約保留 18 px ≒ 1.5 mm 原圖白邊）。
-- 對照實印 PDF，四邊框線與邊緣文字在裁白後均完整保留，沒有任何內容被裁掉；加上本輪第 1／6 列 5 mm 安全邊與 1.5 mm 格內距後，第 1 列寄件單圖片頂端距離紙張上緣 ≥ `6.5 mm`（含裁白白邊後墨跡約從 `7 mm` 起），第 6 列底部距紙張下緣 ≥ `6.5 mm`。
-- 因此保留邊 `0.015` 已足夠且保守，無需額外放大而浪費有效版面。
+### 需求 1：本機草稿自動合併發布
+- 使用者尚未先按「連線並讀取清單」即直接填權杖按「發布全部變更」時，系統先向 GitHub 讀取最新 `links.json` 與最新 SHA，再透過 `QrSyncUtils.mergeDraftWithRemote` 合併：
+  - 保留遠端全部既有項目，不會因為本機草稿缺項而刪除遠端資料。
+  - 保留本機新增項目，並在有先前同步基準（`qr-base:...`）且遠端該編號未變動時，無衝突保留本機修改項目。
+  - 若同一編號在遠端與本機皆存在且內容不同（無基準或雙方皆有修改），不直接覆蓋，透過 `confirm` 列出所有衝突編號與遠端／本機摘要；使用者按「取消」即中止且不改動任何本機或遠端資料；使用者按「確定」才以本機草稿覆蓋衝突編號並發布。
+  - 無衝突時一步完成合併與發布，並顯示明確摘要（如「已自動合併遠端 37 筆＋本機新增 1 筆並發布，正在追蹤部署。」）。
+  - 發布沿用剛取得的最新 SHA；若期間遠端再度異動導致 GitHub 回應 409／422，僅報錯中止而不改動本機狀態、不靜默覆蓋。
+  - 發布結果沿用 `{ version: 1, revision, items: [{ id, name, url, enabled }] }` 格式，與 `go.html`／`go.js` 完全相容。
 
----
+### 需求 2：本機記住權杖（可選開關）
+- **預設值**：**關閉（`false`，`DEFAULT_REMEMBER_TOKEN = false`，`#rememberToken` 預設未勾選）**。
+- 勾選開啟時僅存於瀏覽器 `localStorage`（`qr-remember-token = '1'` 與 `qr-saved-token`），絕不寫入 repo、絕不匯出至備份 JSON。
+- 取消勾選或點擊「清除權杖」時，立刻清除 `localStorage` 中的 `qr-saved-token` 與 `qr-remember-token`。
+- 重開頁面時若先前有勾選，自動還原勾選狀態並帶入權杖欄位。
+- 備份 JSON 由 `createBackupPayload(items)` 產生，僅輸出 `{ version: 1, items }`，嚴格排除任何權杖或記住設定。
 
-## 四、第 1／6 列寄件單與 QR 縮放變化（中間第 2～5 列完全不變）
-
-### 1. 感謝回函 QR 貼紙（可用區由 `80 × 49.5 mm` 縮為 `80 × 44.5 mm`）
-
-| 情況 | 中間列（80 × 49.5 mm）排法／QR | 第 1／6 列（80 × 44.5 mm）排法／QR | QR 變化 | `< 18 mm` 警告 |
-| --- | --- | --- | --- | --- |
-| 單張一格（1 張） | 1×1 橫排 · **31.9 mm** | 1×1 橫排 · **31.9 mm** | **0 mm（0%）**（受格寬限制） | 否 |
-| 同格 2 張 | 2×1 直排 · **29.7 mm** | 2×1 直排 · **24.7 mm** | -5.0 mm（-16.8%） | 否 |
-| 同格 3 張 | 3×1 直排 · **23.8 mm** | 3×1 直排 · **23.8 mm** | **0 mm（0%）**（受格寬限制） | 否 |
-| 同格 4 張 | 2×2 橫排 · **19.5 mm** | 2×2 橫排 · **17.5 mm** | -2.0 mm（-10.3%） | **中間列否 → 第 1／6 列是** |
-| 同格 5 張 | 5×1 直排 · **14.0 mm** | 5×1 直排 · **14.0 mm** | **0 mm（0%）**（受格寬限制） | 皆是 |
-| 同格 6 張 | 2×3 橫排 · **13.1 mm** | 3×2 橫排 · **13.0 mm** | -0.1 mm（-0.8%） | 皆是 |
-
-- **低於 `MIN_RECOMMENDED_QR_MM`（18 mm）警告說明**：
-  - 同格 **4 張** 放在第 1 列（第 1、2 格）或第 6 列（第 11、12 格）時，因可用高度由 `49.5 mm` 縮為 `44.5 mm`，QR 邊長由 `19.5 mm` 降為 **`17.5 mm`**（`< 18 mm`），會自動觸發現有黃底警告「同一格塞入 4 組貼圖時，每張 QR 邊長約 17.5 mm（小於 18 mm），QR 可能太小不好掃，但仍可預覽列印。」；若改放中間第 2～5 列（第 3～10 格）則維持 `19.5 mm`、不觸發警告。
-
-### 2. 蝦皮寄件單（含 `1.5 mm` 內距，裁白後等比例放到最大並置中）
-
-| 模式 | 範例來源 | 中間列繪製尺寸 | 第 1／6 列（或碰上下緣 3 格）繪製尺寸 | 變化說明 |
-| --- | --- | --- | --- | --- |
-| 縮進 1 格 | A6 整頁（105×148） | 轉 90° · 65.5 × 46.5 mm | 轉 90° · 58.5 × 41.5 mm | 線性縮小 **10.8%**；第 1 列頂端由 `1.5 mm` 內縮至 `6.5 mm` |
-| 縮進 1 格 | 裁白偏橫（260×258） | 不轉 · 46.9 × 46.5 mm | 不轉 · 41.8 × 41.5 mm | 線性縮小 **10.8%**；第 1 列頂端由 `1.5 mm` 內縮至 `6.5 mm` |
-| 縮進 1 格 | 裁白直式（228×288） | 轉 90° · 58.7 × 46.5 mm | 轉 90° · 52.4 × 41.5 mm | 線性縮小 **10.8%**；第 1 列頂端由 `1.5 mm` 內縮至 `6.5 mm` |
-| 直向連續 3 格 | A6 整頁（105×148） | 不轉 · 77.0 × 108.5 mm | 不轉 · 77.0 × 108.5 mm | **大小不變（0%）**（受 77 mm 寬度限制），整體往內移 2.5 mm 置中於安全區 |
-| 直向連續 3 格 | 裁白直式（228×288） | 不轉 · 77.0 × 97.3 mm | 不轉 · 77.0 × 97.3 mm | **大小不變（0%）**，整體往內移 2.5 mm 置中於安全區 |
-| 直向連續 3 格 | 超高直式（70×140） | 不轉 · 72.8 × 145.5 mm | 不轉 · 70.3 × 140.5 mm | 受高度限制時線性縮小 **3.4%**，第 1 列頂端 ≥ `6.5 mm`、第 6 列底端 ≤ `290.5 mm` |
+### 需求 3：12 格 A4 排版起始格、成對排入、裁切線預設開啟與直接下載 A4 PDF
+- **起始格位與成對排入**：提供第 1／3／5／7／9／11 格起點（對應剩餘 6／5／4／3／2／1 組位置），按「成對排入（左寄件單＋右 QR）」會從選定起點起依序排入 `(start, start+1)`、`(start+2, start+3)`……。若為多張寄件單且處於 `all-in-one` 模式，會自動切換為「每張貼圖一格」以逐組對應；單張寄件單配多組貼圖時則保留 `all-in-one` 全塞右格。組數超出剩餘容量或遇既有手動佔用格位時，保守保留未衝突結果、提示超出／佔用格位，且絕不回繞或覆蓋其他格位。
+- **裁切輔助線**：預設改為開啟（`DEFAULT_SHOW_CUT_GUIDES = true`），對話框、預覽頁與直接下載 PDF 皆同步套用。
+- **標準單頁 A4 PDF 直接下載**：以 `a4-pdf.js` 產生標準單頁 A4（`210 × 297 mm`，MediaBox `[0 0 595.28 841.89]`）PDF 直接下載 `sticker-a4-12grid.pdf`。寄件單維持 pdf.js 原生高解析度（套用既有裁白、自動旋轉 90° 與 5 mm 安全邊）、貼圖文字以 300 DPI Canvas 渲染、QR Code 與裁切輔助線皆以純 PDF 向量路徑繪製，避免縮放模糊或 JPEG 雜訊影響掃描。
 
 ---
 
-## 五、測試結果
+## 三、PWA 快取版本變化
 
-- `node test-sticker.cjs`：**PASS**（15 項測試全數通過，包含原有 14 項與新增第 15 項安全邊完整驗證）。
-- `node --check sticker-layout.js && node --check sticker.js && node --check sw.js && node --check test-sticker.cjs`：**PASS**。
+- `sw.js`：`CACHE` 由 `qr-manager-v16` 遞增為 `qr-manager-v17`。
+- `sw.js` `ASSETS`：新增 `'sync-utils.js'` 與 `'a4-pdf.js'`。
 
 ---
 
-## 六、剩下的疑慮
+## 四、測試結果
 
-1. **實體印表機安全邊距差異**：預設 `PRINT_SAFE_EDGE_MM = 5` mm（加上格內距 1.5 mm 後，寄件單圖檔邊緣距紙邊 ≥ 6.5 mm）已可覆蓋多數噴墨／雷射印表機常見的 3～5 mm 不可列印區；若特定印表機下緣留白大於 6.5 mm（部分低階噴墨機下緣不可印區可達 10～12 mm），第 6 列仍建議實印確認或優先使用中間列。
-2. **第 1／6 列 1 格寄件單條碼可讀性**：縮進 1 格且位於第 1／6 列時，高度受限的寄件單線性縮小約 10.8%（高度 `46.5 → 41.5 mm`），建議實印後以手機或超商條碼槍確認一維條碼與小字仍可清楚判讀。
-3. **第 1／6 列同格 4 張 QR**：因可用高度縮為 `44.5 mm`，同格 4 張 QR 會降至 `17.5 mm`（已依既有規則觸發黃底警告），若常一次印 4 張同格建議選中間第 2～5 列（維持 `19.5 mm`）。
+### 通過項目
+- `node --test tests/qrux1.test.js`：**PASS（11 / 11 通過）**
+  - 涵蓋遠端保留＋本機新增／3-way 修改合併、同編號衝突偵測、衝突取消不改動／確認覆蓋發布、無權杖與 409/422 安全中止、已連線外部 SHA 保護、權杖記憶預設關閉／儲存／取消立即清除／重開帶入、備份不含權杖、起始格 1/3/5/7/9/11 成對排入與超出／佔用保守處理、裁切輔助線預設開啟、單頁 A4 PDF 結構／MediaBox／向量 QR／裁切線／xref 偏移驗證、以及 `sw.js` v17 與瀏覽器全域匯出。
+- `node test-sticker.cjs`：**PASS（原有 15 項全數通過）**
+- 語法檢查：`node --check sync-utils.js a4-pdf.js app.js sticker-layout.js sticker.js sw.js tests/qrux1.test.js test-sticker.cjs deployment.js connection-options.js go.js letter.js envelope.js`：**PASS（全數通過）**；`index.html`、`go.html` 無內嵌 `<script>`。
+- `git diff --check`：**PASS（無空白／格式錯誤）**。
+- `git diff origin/main -- links.json`：**空（`links.json` 38 筆資料完全原封不動）**。
+
+### 既有瀏覽器 E2E 測試對照基線
+- `node test.cjs`、`node test-deployment.cjs`、`node test-letter.cjs`、`node test-envelope.cjs`、`node check-envelope.cjs`：皆回報 `Error: Cannot find module 'playwright'`。
+- 對照 `origin/main` 基線：本環境未安裝 `playwright`（且依限制不可安裝套件；`check-envelope.cjs` 亦含本機 Windows 路徑 `P:/...`），屬於環境既有基線限制，非本次改動引入之問題。
+
+---
+
+## 五、保守取捨與剩下的疑慮
+
+1. **無基準 2-way 衝突策略偏保守**：若使用者在從未連線同步過的狀態下編輯了與遠端相同編號的項目，系統無法區分哪一邊較新，一律視為衝突並請使用者確認，寧可多一步確認也不默默覆蓋遠端。
+2. **衝突確認使用原生 `confirm`**：為維持與既有 `connect()`／匯入確認流程及既有 Playwright `page.on('dialog', d => d.accept())` 的相容性，衝突提示採瀏覽器原生確認視窗（最多列出前 6 筆明細並附完整衝突編號清單）；若一次有大量衝突編號，原生視窗閱讀空間較有限。
+3. **直接下載 A4 PDF 之瀏覽器實測**：`a4-pdf.js` 之 PDF 1.4 位元組結構、MediaBox（`595.28 × 841.89 pt`）、`/Count 1`、`xref` 偏移與向量 QR／裁切線均已由自動化測試驗證，但因環境無 Playwright／瀏覽器，Canvas 300 DPI 中文字型排版外觀與實際 Chrome／Edge／Safari 下載觸發建議於實機瀏覽器開頁快速目視確認一次（仍保留「預覽貼紙 A4／列印」作為備援）。
+4. **記住權杖之安全性**：勾選「記住在此瀏覽器」會將 Fine-grained PAT 存於 `localStorage`（同源腳本可讀），因此預設維持關閉並於介面加註說明；共用電腦仍建議不要勾選或使用完按「清除權杖」。

@@ -503,7 +503,7 @@ function rectsOverlap(a, b, eps = 1e-6) {
   );
 
   const swJs = fs.readFileSync(path.join(__dirname, 'sw.js'), 'utf8');
-  assert(swJs.includes("qr-manager-v16"), 'sw.js cache version should be qr-manager-v16');
+  assert(swJs.includes("qr-manager-v17"), 'sw.js cache version should be qr-manager-v17');
   assert(
     stickerJs.includes('L.detectContentBounds('),
     'sticker.js should call L.detectContentBounds to trim shipping label whitespace'
