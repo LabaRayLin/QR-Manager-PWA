@@ -118,22 +118,39 @@ test('R1: 3-way merge cleanly preserves local modification and remote-only updat
   assert(summary.includes('本機修改 1 筆'));
 });
 
-test('R1: same-ID conflict detection (2-way & 3-way) blocks blind overwrite and supports explicit local override', () => {
-  const remote = [
+test('R1: same-ID collision auto-renumbers without overwrite, and non-blank 3-way conflict supports explicit local override', () => {
+  // No base + different URL on same ID 001 -> collision (remote 001 kept, local 001 renumbered to 004)
+  const remoteNoBase = [
     { id: '001', name: '遠端一', url: 'https://example.com/r1', enabled: true },
     { id: '002', name: '遠端二', url: 'https://example.com/r2', enabled: true }
   ];
-  const local = [
+  const localNoBase = [
     { id: '001', name: '本機一（不同）', url: 'https://example.com/l1', enabled: true },
     { id: '003', name: '本機新增三', url: '', enabled: true }
   ];
 
-  // Detection without resolution
-  const detected = SyncUtils.mergeDraftWithRemote(remote, local);
+  const collided = SyncUtils.mergeDraftWithRemote(remoteNoBase, localNoBase);
+  assert.equal(collided.ok, true);
+  assert.equal(collided.hasConflicts, false);
+  assert.equal(collided.conflicts.length, 0);
+  assert.equal(collided.renumbered.length, 1);
+  assert.equal(collided.renumbered[0].from, '001');
+  assert.equal(collided.renumbered[0].to, '004');
+  assert.equal(collided.items[0].id, '001');
+  assert.equal(collided.items[0].name, '遠端一', 'collision must preserve remote item');
+  assert.deepEqual(collided.items.map(x => x.id), ['001', '002', '003', '004']);
+
+  // 3-way conflict when base.url is non-empty and BOTH remote and local changed the same ID
+  const baseNonBlank = [
+    { id: '001', name: '原始一', url: 'https://example.com/orig1', enabled: true },
+    { id: '002', name: '遠端二', url: 'https://example.com/r2', enabled: true }
+  ];
+  const detected = SyncUtils.mergeDraftWithRemote(remoteNoBase, localNoBase, { baseItems: baseNonBlank });
   assert.equal(detected.ok, false);
   assert.equal(detected.hasConflicts, true);
   assert.equal(detected.conflicts.length, 1);
   assert.equal(detected.conflicts[0].id, '001');
+  assert.equal(detected.renumbered.length, 0);
   assert.equal(detected.items[0].name, '遠端一', 'must not silently overwrite remote before confirmation');
 
   const promptText = SyncUtils.formatConflictPrompt(detected.conflicts);
@@ -141,8 +158,11 @@ test('R1: same-ID conflict detection (2-way & 3-way) blocks blind overwrite and 
   assert(promptText.includes('遠端一'));
   assert(promptText.includes('本機一（不同）'));
 
-  // Confirmed local overwrite
-  const resolved = SyncUtils.mergeDraftWithRemote(remote, local, { resolveConflicts: 'local' });
+  // Confirmed local overwrite on general conflict (base.url non-empty)
+  const resolved = SyncUtils.mergeDraftWithRemote(remoteNoBase, localNoBase, {
+    baseItems: baseNonBlank,
+    resolveConflicts: 'local'
+  });
   assert.equal(resolved.ok, true);
   assert.equal(resolved.hasConflicts, false);
   assert.deepEqual(resolved.items, [
@@ -153,16 +173,22 @@ test('R1: same-ID conflict detection (2-way & 3-way) blocks blind overwrite and 
   assert.equal(resolved.stats.resolvedConflictCount, 1);
   assert.equal(resolved.stats.localAddedCount, 1);
 
-  // 3-way conflict when BOTH remote and local changed the same ID differently from base
-  const base = [{ id: '002', name: '原始二', url: '', enabled: true }];
-  const bothChanged = SyncUtils.mergeDraftWithRemote(
+  // Blank base (base.url === '') filled with different URLs on both sides -> collision (not overwrite conflict)
+  const baseBlank = [{ id: '002', name: '原始二', url: '', enabled: true }];
+  const bothFilledBlank = SyncUtils.mergeDraftWithRemote(
     [{ id: '002', name: '遠端改二', url: 'https://example.com/r', enabled: true }],
     [{ id: '002', name: '本機改二', url: 'https://example.com/l', enabled: true }],
-    { baseItems: base }
+    { baseItems: baseBlank }
   );
-  assert.equal(bothChanged.ok, false);
-  assert.equal(bothChanged.hasConflicts, true);
-  assert.deepEqual(bothChanged.conflicts.map(c => c.id), ['002']);
+  assert.equal(bothFilledBlank.ok, true);
+  assert.equal(bothFilledBlank.hasConflicts, false);
+  assert.equal(bothFilledBlank.conflicts.length, 0);
+  assert.equal(bothFilledBlank.renumbered.length, 1);
+  assert.equal(bothFilledBlank.renumbered[0].from, '002');
+  assert.equal(bothFilledBlank.renumbered[0].to, '003');
+  assert.equal(bothFilledBlank.items[0].url, 'https://example.com/r');
+  assert.equal(bothFilledBlank.items[1].id, '003');
+  assert.equal(bothFilledBlank.items[1].url, 'https://example.com/l');
 });
 
 test('R1: executePublishFlow handles unconnected auto-merge, conflict cancel/confirm, no-token, and 409/422 safely', async () => {
@@ -217,15 +243,16 @@ test('R1: executePublishFlow handles unconnected auto-merge, conflict cancel/con
     assert(res.summary.includes('本機新增 1 筆'));
   }
 
-  // Case 2: Conflict + user cancels -> NO PUT, NO data modified
+  // Case 2: General conflict (base.url non-empty) + user cancels -> NO PUT, NO data modified
   {
     let putCalled = false;
     const localBefore = [{ id: '001', name: '本機衝突', url: 'https://example.com/local', enabled: true }];
+    const baseBefore = [{ id: '001', name: '原始版本', url: 'https://example.com/orig', enabled: true }];
     const res = await SyncUtils.executePublishFlow({
       connected: false,
       sha: null,
       localItems: localBefore,
-      baseItems: null,
+      baseItems: baseBefore,
       config: cfg,
       validate: validateFixture,
       createRevision: () => 'rev-should-not-use',
@@ -250,7 +277,7 @@ test('R1: executePublishFlow handles unconnected auto-merge, conflict cancel/con
     assert(res.summary.includes('001'));
   }
 
-  // Case 3: Conflict + user confirms -> publishes with local overwrite & latest SHA
+  // Case 3: General conflict (base.url non-empty) + user confirms -> publishes with local overwrite & latest SHA
   {
     let receivedSnapshot = null;
     let receivedSha = null;
@@ -261,7 +288,10 @@ test('R1: executePublishFlow handles unconnected auto-merge, conflict cancel/con
         { id: '001', name: '本機覆蓋', url: 'https://example.com/local', enabled: true },
         { id: '039', name: '本機新增', url: '', enabled: true }
       ],
-      baseItems: null,
+      baseItems: [
+        { id: '001', name: '原始版本', url: 'https://example.com/orig', enabled: true },
+        { id: '002', name: '遠端保留', url: 'https://example.com/keep', enabled: true }
+      ],
       config: cfg,
       validate: validateFixture,
       createRevision: () => 'rev-confirm-1',
@@ -340,27 +370,31 @@ test('R1: executePublishFlow handles unconnected auto-merge, conflict cancel/con
     );
   }
 
-  // Case 6: Existing connected flow preserves external SHA mismatch guard
+  // Case 6: Connected flow with external SHA mismatch now merges instead of throwing and preserves remote items
   {
-    let putCalled = false;
-    await assert.rejects(
-      SyncUtils.executePublishFlow({
-        connected: true,
-        sha: 'sha-old',
-        localItems: [{ id: '001', name: '測試', url: '', enabled: true }],
-        baseItems: null,
-        config: cfg,
-        validate: validateFixture,
-        createRevision: () => 'rev-conn',
-        fetchRemote: async () => ({ sha: 'sha-external', data: { version: 1, items: [] } }),
-        putRemote: async () => {
-          putCalled = true;
-          return { content: { sha: 'x' } };
-        }
+    let putPayload = null;
+    const res = await SyncUtils.executePublishFlow({
+      connected: true,
+      sha: 'sha-old',
+      localItems: [{ id: '001', name: '測試', url: '', enabled: true }],
+      baseItems: [],
+      config: cfg,
+      validate: validateFixture,
+      createRevision: () => 'rev-conn',
+      fetchRemote: async () => ({
+        sha: 'sha-external',
+        data: { version: 1, items: [{ id: '002', name: '遠端新增', url: 'https://example.com/r2', enabled: true }] }
       }),
-      /其他裝置/
-    );
-    assert.equal(putCalled, false);
+      putRemote: async (_c, snapshot, targetSha) => {
+        putPayload = { snapshot, targetSha };
+        return { content: { sha: 'sha-merged-conn' }, commit: { sha: 'commit-conn' } };
+      }
+    });
+    assert.equal(res.status, 'published');
+    assert.equal(res.autoMerged, true);
+    assert.equal(putPayload.targetSha, 'sha-external');
+    assert.deepEqual(putPayload.snapshot.items.map(x => x.id), ['002', '001']);
+    assert.equal(putPayload.snapshot.items[0].url, 'https://example.com/r2');
   }
 });
 
@@ -610,16 +644,18 @@ test('R3: A4Pdf generates valid standard single-page A4 (210x297mm) PDF with val
 // PWA cache version & browser VM exposure checks
 // =========================================================================
 
-test('PWA: sw.js cache bumped to qr-manager-v17 with new assets, and UMD modules expose browser globals', () => {
+test('PWA: sw.js cache bumped to qr-manager-v18 with new assets, and UMD modules expose browser globals', () => {
   const swJs = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert(swJs.includes("const CACHE='qr-manager-v17'"), 'sw.js cache version must be qr-manager-v17');
+  assert(swJs.includes("const CACHE='qr-manager-v18'"), 'sw.js cache version must be qr-manager-v18');
   assert(swJs.includes("'sync-utils.js'"), 'sw.js ASSETS must include sync-utils.js');
   assert(swJs.includes("'a4-pdf.js'"), 'sw.js ASSETS must include a4-pdf.js');
+  assert(swJs.includes("'sw-update.js'"), 'sw.js ASSETS must include sw-update.js');
 
   for (const [file, globalName] of [
     ['sync-utils.js', 'QrSyncUtils'],
     ['a4-pdf.js', 'A4Pdf'],
-    ['sticker-layout.js', 'StickerLayout']
+    ['sticker-layout.js', 'StickerLayout'],
+    ['sw-update.js', 'QrSwUpdate']
   ]) {
     const sandbox = { globalThis: null };
     sandbox.globalThis = sandbox;

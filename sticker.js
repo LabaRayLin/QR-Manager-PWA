@@ -97,7 +97,7 @@ dialog.innerHTML = `
           <label class="sticker-check-inline"><input id="stickerCutGuides" type="checkbox" ${L.DEFAULT_SHOW_CUT_GUIDES !== false ? 'checked' : ''}><span>印裁切輔助線（細淺灰線）</span></label>
         </div>
         <p id="stickerPackNote" class="sticker-pack-note" hidden></p>
-        <p id="stickerWarning" class="sticker-warning" role="status" aria-live="polite" hidden></p>
+        <div id="stickerWarning" class="sticker-warning" role="status" aria-live="polite" hidden></div>
         <p id="stickerStatus" role="status" aria-live="polite"></p>
         <p id="stickerError" role="alert"></p>
       </section>
@@ -512,12 +512,68 @@ function renderGrid() {
     packNoteEl.hidden = true;
   }
 
+  const selectedItems = getSelectedQrItems();
+  const shippingOcc = getShippingOccupiedSlots();
+  const safety = L.assessQrScanSafety(selectedItems, qrPlan, qrPackMode, shippingOcc);
   const warningEl = el('stickerWarning');
-  if (isAllInOne && qrPlan.qrTooSmall && qrPlan.qrWarning) {
-    warningEl.textContent = qrPlan.qrWarning;
+  warningEl.replaceChildren();
+  if (!safety.safe && qrPlan.qrWarning) {
+    const msgEl = document.createElement('div');
+    msgEl.className = 'sticker-warning-text';
+    msgEl.textContent = qrPlan.qrWarning;
+    warningEl.append(msgEl);
+
+    const actionRow = document.createElement('div');
+    actionRow.className = 'sticker-warning-actions';
+
+    if (safety.suggestedSlot !== null) {
+      const moveBtn = document.createElement('button');
+      moveBtn.id = 'stickerMoveToSafeSlot';
+      moveBtn.type = 'button';
+      moveBtn.className = 'secondary';
+      moveBtn.textContent = `移到第 ${safety.suggestedSlot} 格（可掃）`;
+      moveBtn.onclick = () => {
+        selectedQrSlots = new Set([safety.suggestedSlot]);
+        pairedQrSlots.clear();
+        qrSlotsAutoInitialized = false;
+        setError('');
+        setStatus(`已移到第 ${safety.suggestedSlot} 格（QR 邊長達 ${L.MIN_RECOMMENDED_QR_MM} mm 以上）。`);
+        renderAll();
+      };
+      actionRow.append(moveBtn);
+    }
+
+    const freeSlots = [];
+    for (let s = 1; s <= L.SLOT_COUNT; s++) {
+      if (!shippingOcc.has(s)) freeSlots.push(s);
+    }
+    const splitBtn = document.createElement('button');
+    splitBtn.id = 'stickerSwitchOnePerSlot';
+    splitBtn.type = 'button';
+    splitBtn.className = 'secondary';
+    if (freeSlots.length < safety.count) {
+      splitBtn.disabled = true;
+      splitBtn.textContent = `改成每張一格（空格不足：需 ${safety.count} 格，僅剩 ${freeSlots.length} 格）`;
+    } else {
+      splitBtn.textContent = '改成每張一格';
+      splitBtn.onclick = () => {
+        qrPackMode = 'one-per-slot';
+        const onePerSlotRadio = dialog.querySelector('input[name="stickerQrPackMode"][value="one-per-slot"]');
+        if (onePerSlotRadio) onePerSlotRadio.checked = true;
+        const chosen = freeSlots.slice(0, safety.count);
+        selectedQrSlots = new Set(chosen);
+        pairedQrSlots.clear();
+        qrSlotsAutoInitialized = false;
+        setError('');
+        setStatus(`已改成每張一格，選取第 ${chosen.join('、')} 格。`);
+        renderAll();
+      };
+    }
+    actionRow.append(splitBtn);
+
+    warningEl.append(actionRow);
     warningEl.hidden = false;
   } else {
-    warningEl.textContent = '';
     warningEl.hidden = true;
   }
 
@@ -1103,6 +1159,22 @@ function validateOutputState() {
   return { qrPlan, placedShipping };
 }
 
+function confirmQrScanSafety(qrPlan, confirmWindow = window, overrides = null) {
+  const itemsToCheck = overrides && Array.isArray(overrides.items) ? overrides.items : getSelectedQrItems();
+  const modeToCheck = overrides && overrides.packMode ? overrides.packMode : qrPackMode;
+  const occToCheck = overrides && overrides.occupiedSlots ? overrides.occupiedSlots : getShippingOccupiedSlots();
+  const safety = L.assessQrScanSafety(itemsToCheck, qrPlan, modeToCheck, occToCheck);
+  if (safety.safe) return true;
+  const suggestion = safety.suggestedSlot !== null
+    ? `\n建議先「移到第 ${safety.suggestedSlot} 格（可掃）」或「改成每張一格」。`
+    : '\n建議先「改成每張一格」以確保手機可正常掃描。';
+  const msg = `目前同一格排入 ${safety.count} 組貼圖，每張 QR 邊長僅約 ${safety.qrSizeMm.toFixed(1)} mm（小於建議 ${L.MIN_RECOMMENDED_QR_MM} mm），手機可能掃不到！${suggestion}\n\n確定仍要繼續輸出嗎？`;
+  const ask = confirmWindow && typeof confirmWindow.confirm === 'function'
+    ? confirmWindow.confirm.bind(confirmWindow)
+    : window.confirm.bind(window);
+  return ask(msg);
+}
+
 function mmToPdfPx(mm) {
   return mm * PDF_PX_PER_MM;
 }
@@ -1356,13 +1428,14 @@ function renderShippingCellToPdf(label, rect, images) {
   });
 }
 
-function exportStickerA4Pdf(showGuidesOverride = null) {
+function exportStickerA4Pdf(showGuidesOverride = null, confirmWindow = window) {
   if (importingPdf) return;
   try {
     if (!Pdf || typeof Pdf.buildSinglePageA4Pdf !== 'function') {
       throw new Error('A4 PDF 模組未載入，請重新整理頁面。');
     }
     const { qrPlan, placedShipping } = validateOutputState();
+    if (!confirmQrScanSafety(qrPlan, confirmWindow)) return;
     const showGuides = showGuidesOverride !== null ? Boolean(showGuidesOverride) : el('stickerCutGuides').checked;
 
     const images = [];
@@ -1414,6 +1487,12 @@ function openPreview() {
   if (importingPdf) return;
   try {
     const { qrPlan, placedShipping } = validateOutputState();
+    const previewSnapshot = {
+      items: getSelectedQrItems(),
+      packMode: qrPackMode,
+      occupiedSlots: getShippingOccupiedSlots()
+    };
+    if (!confirmQrScanSafety(qrPlan, window, previewSnapshot)) return;
 
     const showGuides = el('stickerCutGuides').checked;
     const w = window.open('', '_blank');
@@ -1435,12 +1514,15 @@ function openPreview() {
     const downloadBtn = doc.createElement('button');
     downloadBtn.type = 'button';
     downloadBtn.textContent = '直接下載 A4 PDF';
-    downloadBtn.onclick = () => exportStickerA4Pdf(guideToggle.checked);
+    downloadBtn.onclick = () => exportStickerA4Pdf(guideToggle.checked, w);
 
     const printBtn = doc.createElement('button');
     printBtn.type = 'button';
     printBtn.textContent = '瀏覽器列印';
-    printBtn.onclick = () => w.print();
+    printBtn.onclick = () => {
+      if (!confirmQrScanSafety(qrPlan, w, previewSnapshot)) return;
+      w.print();
+    };
 
     const guideLabel = doc.createElement('label');
     const guideToggle = doc.createElement('input');
@@ -1490,6 +1572,23 @@ function openStickerDialog(initialIds) {
 }
 
 window.openStickerDialog = openStickerDialog;
+window.hasUnsavedStickerWork = () => shippingLabels.length > 0;
+window.addEventListener('qr-renumbered', e => {
+  const list = Array.isArray(e.detail) ? e.detail : [];
+  if (!list.length) return;
+  const map = new Map(list.map(r => [r.from, r.to]));
+  const next = [];
+  const seen = new Set();
+  for (const id of selectedQrIds) {
+    const mapped = map.has(id) ? map.get(id) : id;
+    if (!seen.has(mapped)) {
+      seen.add(mapped);
+      next.push(mapped);
+    }
+  }
+  selectedQrIds = next;
+  if (dialog.open) renderAll();
+});
 
 stickerButton.onclick = () => openStickerDialog();
 el('closeSticker').onclick = () => dialog.close();

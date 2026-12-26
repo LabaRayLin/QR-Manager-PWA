@@ -655,7 +655,7 @@
         minRecommendedQrMm,
         qrTooSmall,
         qrWarning: qrTooSmall
-          ? `每張 QR 邊長約 ${qrSizeMm.toFixed(1)} mm（小於 ${minRecommendedQrMm} mm），QR 可能太小不好掃，但仍可預覽列印。`
+          ? `每張 QR 邊長約 ${qrSizeMm.toFixed(1)} mm（小於 ${minRecommendedQrMm} mm），QR 可能太小不好掃，輸出前需再次確認。`
           : '',
         cellWidthMm,
         cellHeightMm,
@@ -846,7 +846,7 @@
 
     const qrTooSmall = best.qrSizeMm < minRecommendedQrMm - EPS;
     const qrWarning = qrTooSmall
-      ? `同一格塞入 ${count} 組貼圖時，每張 QR 邊長約 ${best.qrSizeMm.toFixed(1)} mm（小於 ${minRecommendedQrMm} mm），QR 可能太小不好掃，但仍可預覽列印。`
+      ? `同一格塞入 ${count} 組貼圖時，每張 QR 邊長約 ${best.qrSizeMm.toFixed(1)} mm（小於 ${minRecommendedQrMm} mm），QR 可能太小不好掃，輸出前需再次確認。`
       : '';
 
     return {
@@ -953,6 +953,38 @@
       usedSmallestSlotNote,
       qrTooSmall: layout.qrTooSmall,
       qrWarning: layout.qrWarning
+    };
+  }
+
+  function assessQrScanSafety(items, qrPlan, packMode, occupiedSlots = []) {
+    const list = Array.isArray(items) ? items : [];
+    const count = list.length;
+    const qrSizeMm = qrPlan && qrPlan.layout && typeof qrPlan.layout.qrSizeMm === 'number'
+      ? qrPlan.layout.qrSizeMm
+      : 0;
+    if (packMode !== 'all-in-one' || !qrPlan || !qrPlan.qrTooSmall) {
+      return {
+        safe: true,
+        count,
+        qrSizeMm,
+        suggestedSlot: null
+      };
+    }
+    const occupiedSet = toSlotSet(occupiedSlots);
+    let suggestedSlot = null;
+    for (let s = 1; s <= SLOT_COUNT; s++) {
+      if (occupiedSet.has(s)) continue;
+      const trial = assignAllItemsToSingleSlot([s], list, occupiedSet);
+      if (trial.ok && !trial.qrTooSmall && trial.layout && trial.layout.qrSizeMm >= MIN_RECOMMENDED_QR_MM - EPS) {
+        suggestedSlot = s;
+        break;
+      }
+    }
+    return {
+      safe: false,
+      count,
+      qrSizeMm,
+      suggestedSlot
     };
   }
 
@@ -1098,6 +1130,7 @@
     validateVerticalSpanSlots,
     assignItemsToSlots,
     assignAllItemsToSingleSlot,
+    assessQrScanSafety,
     computePackedCellLayout,
     findNextAvailableSpan,
     fitMediaToBox,

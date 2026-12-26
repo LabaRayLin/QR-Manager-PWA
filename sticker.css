@@ -419,6 +419,16 @@
   font-weight: 600;
   line-height: 1.45;
 }
+.sticker-warning-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.sticker-warning-actions button {
+  padding: 6px 11px;
+  font-size: 12.5px;
+}
 
 @media (max-width: 820px) {
   .sticker-layout {

@@ -41,6 +41,29 @@
     return true;
   }
 
+  function isIdCollision(remoteItem, localItem, baseItem) {
+    const bothNonEmptySameUrl = remoteItem.url !== '' && remoteItem.url === localItem.url;
+    if (!baseItem) {
+      return (remoteItem.url !== localItem.url || remoteItem.name !== localItem.name) && !bothNonEmptySameUrl;
+    }
+    if (baseItem.url === '') {
+      if (bothNonEmptySameUrl) return false;
+      if (remoteItem.url !== '' && localItem.url !== '' && remoteItem.url !== localItem.url) {
+        return true;
+      }
+      if (
+        remoteItem.name !== '' &&
+        localItem.name !== '' &&
+        remoteItem.name !== localItem.name &&
+        remoteItem.name !== baseItem.name &&
+        localItem.name !== baseItem.name
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function mergeDraftWithRemote(remoteItems, localItems, options = {}) {
     const remoteList = Array.isArray(remoteItems) ? remoteItems.map(normalizeItem) : [];
     const localList = Array.isArray(localItems) ? localItems.map(normalizeItem) : [];
@@ -51,8 +74,37 @@
     const localMap = new Map(localList.map(x => [x.id, x]));
     const baseMap = baseList ? new Map(baseList.map(x => [x.id, x])) : null;
 
+    const usedIds = new Set();
+    for (const x of remoteList) usedIds.add(x.id);
+    for (const x of localList) usedIds.add(x.id);
+    if (baseList) {
+      for (const x of baseList) usedIds.add(x.id);
+    }
+    let maxNumericId = 0;
+    for (const id of usedIds) {
+      if (/^\d+$/.test(id)) {
+        const num = Number(id);
+        if (Number.isSafeInteger(num) && num > maxNumericId) {
+          maxNumericId = num;
+        }
+      }
+    }
+    function allocateNextId() {
+      let candidate = maxNumericId + 1;
+      while (usedIds.has(String(candidate).padStart(3, '0'))) {
+        candidate++;
+      }
+      maxNumericId = candidate;
+      const nextId = String(candidate).padStart(3, '0');
+      usedIds.add(nextId);
+      return nextId;
+    }
+
     const merged = [];
     const conflicts = [];
+    const renumbered = [];
+    const renumberedLocals = [];
+    const sharedBlankIds = [];
     let localAddedCount = 0;
     let localModifiedCount = 0;
     let remoteUpdatedCount = 0;
@@ -67,6 +119,9 @@
 
       if (itemsEqual(remoteItem, localItem)) {
         merged.push(normalizeItem(remoteItem));
+        if (baseMap && !baseMap.has(remoteItem.id) && remoteItem.url === '') {
+          sharedBlankIds.push(remoteItem.id);
+        }
         continue;
       }
 
@@ -79,6 +134,20 @@
       if (baseItem && itemsEqual(localItem, baseItem)) {
         merged.push(normalizeItem(remoteItem));
         remoteUpdatedCount++;
+        continue;
+      }
+
+      if (isIdCollision(remoteItem, localItem, baseItem)) {
+        merged.push(normalizeItem(remoteItem));
+        const newId = allocateNextId();
+        const movedLocal = normalizeItem({ ...localItem, id: newId });
+        renumberedLocals.push(movedLocal);
+        renumbered.push({
+          from: remoteItem.id,
+          to: newId,
+          remote: normalizeItem(remoteItem),
+          local: normalizeItem(localItem)
+        });
         continue;
       }
 
@@ -107,6 +176,10 @@
       }
     }
 
+    for (const moved of renumberedLocals) {
+      merged.push(moved);
+    }
+
     const unresolvedConflicts = resolveConflicts ? [] : conflicts;
     const hasConflicts = unresolvedConflicts.length > 0;
     const hasChanges = !itemListsEqual(merged, remoteList);
@@ -117,6 +190,8 @@
       hasChanges,
       items: merged,
       conflicts,
+      renumbered,
+      sharedBlankIds,
       stats: {
         remoteCount: remoteList.length,
         localCount: localList.length,
@@ -125,7 +200,8 @@
         localModifiedCount,
         remoteUpdatedCount,
         conflictCount: conflicts.length,
-        resolvedConflictCount
+        resolvedConflictCount,
+        renumberedCount: renumbered.length
       }
     };
   }
@@ -154,10 +230,37 @@
     ].join('\n');
   }
 
+  function formatRenumberPrompt(renumbered) {
+    const list = Array.isArray(renumbered) ? renumbered : [];
+    const mapping = list.map(r => `${r.from} → ${r.to}`).join('、');
+    const preview = list.slice(0, 6).map(r =>
+      `• ${r.from} → ${r.to}\n  遠端（保留 ${r.from}）：${formatItemBrief(r.remote)}\n  本機（改為 ${r.to}）：${formatItemBrief(r.local)}`
+    ).join('\n');
+    const more = list.length > 6
+      ? `\n…另有 ${list.length - 6} 筆撞號（共 ${list.length} 筆，其餘對應：${list.slice(6).map(r => `${r.from} → ${r.to}`).join('、')}）`
+      : '';
+    const first = list[0];
+    const notice = list.length === 1 && first
+      ? `遠端 ${first.from} 保留不動；你這台印過的 ${first.from} 貼紙若是給本機這位客人，必須改印 ${first.to}。按取消不發布。`
+      : `遠端原號（${list.map(r => r.from).join('、')}）保留不動；你這台印過的原號貼紙若是給本機這位客人，必須改印對應新號（${mapping}）。按取消不發布。`;
+    return [
+      `自動合併時偵測到 ${list.length} 筆編號撞號，將保留遠端原號、本機順延新號：${mapping}`,
+      '',
+      preview + more,
+      '',
+      notice
+    ].join('\n');
+  }
+
   function formatMergeSummary(mergeResult) {
     const s = mergeResult && mergeResult.stats ? mergeResult.stats : {};
+    const renumbered = mergeResult && Array.isArray(mergeResult.renumbered) ? mergeResult.renumbered : [];
+    const sharedBlankIds = mergeResult && Array.isArray(mergeResult.sharedBlankIds) ? mergeResult.sharedBlankIds : [];
     const parts = [];
     if (s.localAddedCount > 0) parts.push(`本機新增 ${s.localAddedCount} 筆`);
+    if (renumbered.length > 0) {
+      parts.push(`撞號順延 ${renumbered.map(r => `${r.from}→${r.to}`).join('、')}`);
+    }
     if (s.resolvedConflictCount > 0) {
       const cleanMod = Math.max(0, (s.localModifiedCount || 0) - s.resolvedConflictCount);
       if (cleanMod > 0) parts.push(`本機修改 ${cleanMod} 筆`);
@@ -165,10 +268,38 @@
     } else if (s.localModifiedCount > 0) {
       parts.push(`本機修改 ${s.localModifiedCount} 筆`);
     }
+    const blankNote = sharedBlankIds.length > 0
+      ? `（提醒：這些空白碼 ${sharedBlankIds.join('、')} 兩台都建立過，若都印出請勿分給不同客人）`
+      : '';
     if (parts.length === 0) {
-      return `已自動同步遠端 ${s.remoteCount || 0} 筆，沒有待發布的變更。`;
+      return `已自動同步遠端 ${s.remoteCount || 0} 筆，沒有待發布的變更。${blankNote}`;
     }
-    return `已自動合併遠端 ${s.remoteCount || 0} 筆＋${parts.join('、')}並發布`;
+    return `已自動合併遠端 ${s.remoteCount || 0} 筆＋${parts.join('、')}並發布${blankNote}`;
+  }
+
+  function findImportChangedUrlIds(currentItems, importedItems) {
+    const currentList = Array.isArray(currentItems) ? currentItems.map(normalizeItem) : [];
+    const importedList = Array.isArray(importedItems) ? importedItems.map(normalizeItem) : [];
+    const importedMap = new Map(importedList.map(x => [x.id, x]));
+    const changedIds = [];
+    for (const cur of currentList) {
+      if (!cur.url) continue;
+      const next = importedMap.get(cur.id);
+      if (!next || next.url !== cur.url) {
+        changedIds.push(cur.id);
+      }
+    }
+    return changedIds;
+  }
+
+  function formatImportConfirm(currentItems, importedItems) {
+    const changedIds = findImportChangedUrlIds(currentItems, importedItems);
+    if (changedIds.length === 0) {
+      return '匯入會取代目前草稿，是否繼續？';
+    }
+    const shown = changedIds.slice(0, 20).join('、');
+    const more = changedIds.length > 20 ? `…等共 ${changedIds.length} 組` : `（共 ${changedIds.length} 組）`;
+    return `匯入會取代目前草稿，以下目前網址非空的編號在匯入後會變不同（含變空或消失）：\n${shown}${more}\n\n是否繼續？`;
   }
 
   function createBackupPayload(items) {
@@ -246,19 +377,18 @@
       createRevision,
       fetchRemote,
       putRemote,
+      confirmRenumber,
       confirmConflict
     } = deps;
 
-    if (connected) {
+    const before = await fetchRemote(config);
+
+    if (connected && before.sha === sha) {
       const snapshot = validate({
         version: 1,
         revision: createRevision(),
         items: structuredClone(localItems)
       });
-      const before = await fetchRemote(config);
-      if (before.sha !== sha) {
-        throw new Error('GitHub 清單已被其他裝置更新。請先備份草稿，重新讀取後合併。');
-      }
       const response = await putRemote(config, snapshot, sha);
       return {
         status: 'published',
@@ -267,14 +397,28 @@
         newSha: response.content.sha,
         commitSha: response.commit && response.commit.sha,
         mergeResult: null,
+        renumbered: [],
         summary: ''
       };
     }
 
-    // Unconnected path: fetch latest remote links.json + SHA, then smart-merge with local draft
-    const before = await fetchRemote(config);
+    // Unconnected path OR connected with remote SHA changed: smart-merge with latest remote
     const remoteData = validate(before.data);
     let mergeResult = mergeDraftWithRemote(remoteData.items, localItems, { baseItems });
+
+    if (mergeResult.renumbered.length > 0) {
+      const promptText = formatRenumberPrompt(mergeResult.renumbered);
+      const confirmed = confirmRenumber ? await confirmRenumber(promptText, mergeResult.renumbered) : false;
+      if (!confirmed) {
+        return {
+          status: 'cancelled',
+          autoMerged: false,
+          renumbered: mergeResult.renumbered,
+          conflicts: mergeResult.conflicts,
+          summary: `已取消發布，未改動任何資料。撞號順延：${mergeResult.renumbered.map(r => `${r.from}→${r.to}`).join('、')}`
+        };
+      }
+    }
 
     if (mergeResult.hasConflicts) {
       const promptText = formatConflictPrompt(mergeResult.conflicts);
@@ -283,6 +427,7 @@
         return {
           status: 'cancelled',
           autoMerged: false,
+          renumbered: mergeResult.renumbered,
           conflicts: mergeResult.conflicts,
           summary: `已取消發布，未改動任何資料。衝突編號：${mergeResult.conflicts.map(c => c.id).join('、')}`
         };
@@ -300,6 +445,7 @@
         items: mergeResult.items,
         newSha: before.sha,
         mergeResult,
+        renumbered: [],
         summary: formatMergeSummary(mergeResult)
       };
     }
@@ -317,6 +463,7 @@
       newSha: response.content.sha,
       commitSha: response.commit && response.commit.sha,
       mergeResult,
+      renumbered: mergeResult.renumbered,
       summary: formatMergeSummary(mergeResult)
     };
   }
@@ -328,9 +475,13 @@
     normalizeItem,
     itemsEqual,
     itemListsEqual,
+    isIdCollision,
     mergeDraftWithRemote,
+    formatRenumberPrompt,
     formatConflictPrompt,
     formatMergeSummary,
+    findImportChangedUrlIds,
+    formatImportConfirm,
     createBackupPayload,
     restoreTokenState,
     setRememberToken,
